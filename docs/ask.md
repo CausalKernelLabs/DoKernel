@@ -1,6 +1,6 @@
 # Asking DoKernel in plain language
 
-`dokernel.ask` connects a question in plain language to the model, through any AI model you choose.
+`dokernel.ask` connects a question in plain language to the model, through any AI model of choice.
 
 ```
 question --(AI model)--> CausalQuery --(DoKernel)--> Answer --(AI model)--> sentence
@@ -11,7 +11,7 @@ question --(AI model)--> CausalQuery --(DoKernel)--> Answer --(AI model)--> sent
 3. DoKernel answers the query and returns an `Answer`.
 4. The AI model can turn the `Answer` back into a sentence.
 
-The AI model never sees the rows of the table. It is shown a data dictionary only: column names, types, ranges and a few sample values.
+The AI model is prohibited from seeing the rows of the table. It is shown a data dictionary only: column names, types, ranges and a few sample values.
 
 ## It works with any AI model
 
@@ -23,7 +23,7 @@ Nothing in `dokernel.ask` imports an AI provider's library. The contract is thre
 | `ask.user_turn(...)` | What changes per question: today's date, the table's data dictionary, the question |
 | `ask.query_schema()` | The JSON Schema the reply must follow |
 
-You supply one function that sends a prompt to your AI model and returns its reply as text:
+Supply one function that sends a prompt to your AI model and returns its reply as text:
 
 ```python
 def llm(system: str, user: str, schema: dict | None) -> str:
@@ -84,7 +84,7 @@ def llm(system: str, user: str, schema: dict | None) -> str:
     return next(block.text for block in response.content if block.type == "text")
 ```
 
-The instructions never change between questions, so marking them for caching makes repeated questions cheaper.
+The instructions doesn't change between questions, so marking them for caching makes repeated questions cheaper.
 
 ### Other AI models
 
