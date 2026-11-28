@@ -31,12 +31,18 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8"]
 
+[project.scripts]
+dok = "dokernel.app.cli:main"
+
 [project.urls]
 Repository = "https://github.com/CausalKernelLabs/DoKernel"
 Issues = "https://github.com/CausalKernelLabs/DoKernel/issues"
 
 [tool.setuptools.packages.find]
 include = ["dokernel*"]
+
+[tool.setuptools.package-data]
+dokernel = ["app/web/*", "app/web/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
