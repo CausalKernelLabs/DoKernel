@@ -14,7 +14,7 @@ LLM = Callable[[str, str, "dict | None"], str]
 MIN_ROWS = 10  # as in dokernel.api: fewer rows leave too little evidence to ask anything of
 
 NARRATOR = (
-    "You explain a causal model's answer to a business user in two or three plain sentences. State the estimate and its uncertainty, "
+    "You explain a causal model's answer to a user in two or three plain sentences. State the estimate and its uncertainty, "
     "name the assumptions listed under clarifications, and if the model abstained say the data cannot answer and why. No jargon."
 )
 

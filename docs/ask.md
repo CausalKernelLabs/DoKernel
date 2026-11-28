@@ -19,7 +19,7 @@ Nothing in `dokernel.ask` imports an AI provider's library. The contract is thre
 
 | Piece | What it is |
 |---|---|
-| `ask.SYSTEM` | The instructions: the rules for filling in a query, and eight worked examples |
+| `ask.SYSTEM` | The instructions: the rules for filling in a query, and eleven worked examples |
 | `ask.user_turn(...)` | What changes per question: today's date, the table's data dictionary, the question |
 | `ask.query_schema()` | The JSON Schema the reply must follow |
 
@@ -55,7 +55,7 @@ Each step is also available on its own: `ask.ask()` translates, `model.answer()`
 
 ### Check your AI model before relying on it
 
-`ask.selftest(llm)` sends the eight example questions through your AI model and compares the queries it returns with the expected ones. Run it once when you connect a new model.
+`ask.selftest(llm)` sends the eleven example questions through your AI model and compares the queries it returns with the expected ones. Run it once when you connect a new model.
 
 ```python
 ask.selftest(llm)    # prints one line per example, returns True when all match

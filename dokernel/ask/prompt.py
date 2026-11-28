@@ -35,7 +35,7 @@ def describe(table: pd.DataFrame, y: str, samples: int = 5) -> str:
 # Prompt: what the foundation model can do, the rules, and worked examples.
 # ---------------------------------------------------------------------------
 
-RULES = """You translate a business user's question about a table into a query for a causal foundation model.
+RULES = """You translate a user's question about a table into a query for a causal foundation model. The table can come from any field: business, finance, science, medicine, engineering.
 
 The foundation model takes a table whose columns are named, one column designated as the outcome Y, and a query in the CausalQuery schema. It can:
 - attribution: rank which columns caused an observed change in the outcome within a scope and time window, against a baseline period
@@ -49,10 +49,10 @@ Rules:
 2. The outcome is Y unless the question clearly asks about another column; then use that column and say so in clarifications.
 3. Resolve relative periods ("last month", "Q2", "the 3rd month of the year") into ISO dates using today's date. The period the question asks about goes in window_start/window_end; the period an observed change is compared with goes in baseline_*; a forecast's target period goes in horizon_*.
 4. Express "what if" questions as an Intervention: relative for percentages (2% is 0.02), absolute for amounts, set for a fixed value, baseline to undo a change. Reductions are negative.
-5. Restrictions such as "line 4", "product X", "customers under 30", "the North region" go in scope, matched to the column whose sample values fit.
+5. Restrictions such as "line 4", "product X", "customers under 30", "well W-12" go in scope, matched to the column whose sample values fit.
 6. For attribution, list every column that could plausibly cause the outcome as a candidate, excluding identifiers, time and the outcome itself. The model decides; do not pre-filter.
 7. covariates are columns the model may adjust for; exogenous are columns nothing in the table causes.
-8. forbidden_edges are edges the domain rules out, for example the outcome does not cause a lever the business sets (price, ad spend, credit limit).
+8. forbidden_edges are edges the domain rules out, for example the outcome does not cause a lever that someone sets (a price, an ad budget, a dose, a temperature set-point).
 9. observed_change is the change the question states as a fraction, negative for reductions, null when none is stated.
 10. clarifications lists every assumption the user should confirm. paraphrase restates the question in one sentence.
 
@@ -187,6 +187,52 @@ EXAMPLES: tuple[Example, ...] = (
             answer_format="counterfactual_value",
             clarifications=["Took 'not raised' to mean the price held at its May 2026 level", "Took June to be June 2026"],
             paraphrase="Estimate June 2026 unit sales of product B had its price stayed at the May 2026 level.",
+        ),
+    ),
+    Example(  # biotech, a set value
+        today="2026-09-21",
+        y="titer",
+        columns="- batch_id: text\n- cell_line: text, e.g. CHO-K1, CHO-S, HEK293\n- temperature_c: numeric\n- ph: numeric\n- dissolved_oxygen: numeric\n- feed_rate: numeric\n- seed_density: numeric\n- titer: numeric, grams per litre   <- Y, the outcome",
+        question="How would titer change for the CHO-K1 batches if we ran them at 33 degrees?",
+        query=CausalQuery(
+            task="intervention", outcome="titer", outcome_aggregation="mean", treatment="temperature_c",
+            intervention=Intervention(column="temperature_c", kind="set", magnitude=33.0), candidate_causes=[],
+            covariates=["ph", "dissolved_oxygen", "feed_rate", "seed_density"], observed_change=None,
+            scope=[Filter(column="cell_line", op="==", value="CHO-K1")], time=_time(), unit_column="batch_id",
+            exogenous=["batch_id", "cell_line"], forbidden_edges=[Edge(cause="titer", effect="temperature_c")], answer_format="effect_size",
+            clarifications=["Took '33 degrees' to be temperature_c set to 33 for every CHO-K1 batch", "The table has no time column, so the effect is estimated across all CHO-K1 batches"],
+            paraphrase="Estimate the change in mean titer of CHO-K1 batches if temperature_c is set to 33.",
+        ),
+    ),
+    Example(  # oil and gas
+        today="2026-09-21",
+        y="oil_rate",
+        columns="- date: date, daily\n- well: text, e.g. W-07, W-12, W-15\n- oil_rate: numeric, barrels per day   <- Y, the outcome\n- choke_size: numeric\n- tubing_pressure: numeric\n- water_cut: numeric\n- gas_lift_rate: numeric\n- downtime_hours: numeric",
+        question="Why did oil production from well W-12 drop 15% over the last two weeks?",
+        query=CausalQuery(
+            task="attribution", outcome="oil_rate", outcome_aggregation="mean", treatment=None, intervention=None,
+            candidate_causes=["choke_size", "tubing_pressure", "water_cut", "gas_lift_rate", "downtime_hours"], covariates=[],
+            observed_change=-0.15, scope=[Filter(column="well", op="==", value="W-12")],
+            time=_time("date", "day", window=("2026-09-07", "2026-09-20"), baseline=("2026-08-24", "2026-09-06")),
+            unit_column="well", exogenous=["date"],
+            forbidden_edges=[Edge(cause="oil_rate", effect="choke_size"), Edge(cause="oil_rate", effect="gas_lift_rate")], answer_format="ranked_causes",
+            clarifications=["Took 'the last two weeks' to be 7 to 20 September 2026, compared with the two weeks before, 24 August to 6 September 2026", "Took oil production to be the mean daily oil_rate"],
+            paraphrase="Rank the causes of the 15% fall in the mean daily oil rate of well W-12 from 7 to 20 September 2026 relative to the two weeks before.",
+        ),
+    ),
+    Example(  # healthcare, an absolute change
+        today="2026-09-21",
+        y="systolic_bp",
+        columns="- patient_id: text\n- age: numeric\n- weight_kg: numeric\n- baseline_bp: numeric\n- dose_mg: numeric\n- adherence: numeric\n- systolic_bp: numeric, at follow-up   <- Y, the outcome",
+        question="What would happen to systolic blood pressure in patients over 65 if the dose went up by 10 mg?",
+        query=CausalQuery(
+            task="intervention", outcome="systolic_bp", outcome_aggregation="mean", treatment="dose_mg",
+            intervention=Intervention(column="dose_mg", kind="absolute", magnitude=10.0), candidate_causes=[],
+            covariates=["age", "weight_kg", "baseline_bp", "adherence"], observed_change=None, scope=[Filter(column="age", op=">", value=65)],
+            time=_time(), unit_column="patient_id", exogenous=["patient_id", "age"],
+            forbidden_edges=[Edge(cause="systolic_bp", effect="dose_mg")], answer_format="effect_size",
+            clarifications=["Took 'over 65' to be age above 65, not including 65", "The table has no time column, so the effect is estimated across all patients over 65"],
+            paraphrase="Estimate the change in mean follow-up systolic blood pressure among patients over 65 if dose_mg rises by 10.",
         ),
     ),
 )

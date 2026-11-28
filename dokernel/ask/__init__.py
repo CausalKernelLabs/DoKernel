@@ -9,7 +9,7 @@ model can then put the answer back into a sentence.
 The contract with the AI model is three pieces of plain data, which you can
 hand to any of them:
 
-    SYSTEM            the rules and eight worked examples
+    SYSTEM            the rules and eleven worked examples
     user_turn(...)    today's date, the table's data dictionary, the question
     query_schema()    the JSON Schema the reply must follow
 
