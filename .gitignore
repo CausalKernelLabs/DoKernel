@@ -10,6 +10,7 @@
 !/dokernel/
 !/tests/
 !/benchmarks/
+!/examples/
 !/docs/
 !/pyproject.toml
 !/README.md
@@ -19,9 +20,10 @@
 !/CODE_OF_CONDUCT.md
 !/SECURITY.md
 
-# Never published, even inside the folders above
 /tests/synthetic/
+
 # what a benchmark downloads on first use, and what it writes
+/benchmarks/
 /benchmarks/**/data/
 /benchmarks/**/results/
 __pycache__/
