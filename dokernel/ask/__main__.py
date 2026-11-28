@@ -1,14 +1,3 @@
-"""The ask interface by hand, with any AI model, from the command line.
-
-    python -m dokernel.ask prompt plant.csv --y productivity "what caused the 10% drop on line 4 last month"
-    python -m dokernel.ask answer plant.csv query.json --weights path/to/release
-
-`prompt` prints the instructions, the question with the table's data
-dictionary, and the JSON Schema of the reply: paste them into any AI model and
-save its reply as query.json. `answer` runs that query on the table and prints
-DoKernel's Answer as JSON. Neither command contacts an AI model.
-"""
-
 from __future__ import annotations
 
 import argparse
