@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dokernel"
+version = "0.1.0"
+description = "A foundation model for cause and effect in tables: inference code for the DoKernel open weights."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "CausalKernelLabs" }]
+keywords = ["causal inference", "tabular data", "foundation model", "interventions"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.2",
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "pydantic>=2",
+    "safetensors>=0.4",
+    "huggingface_hub>=0.23",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Repository = "https://github.com/CausalKernelLabs/DoKernel"
+Issues = "https://github.com/CausalKernelLabs/DoKernel/issues"
+
+[tool.setuptools.packages.find]
+include = ["dokernel*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+norecursedirs = [".*", "build", "dist", "*.egg", "venv", "synthetic", "golden"]
