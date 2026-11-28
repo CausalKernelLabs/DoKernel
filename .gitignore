@@ -26,6 +26,8 @@
 /benchmarks/
 /benchmarks/**/data/
 /benchmarks/**/results/
+# what an example notebook downloads on first use
+/examples/data/
 __pycache__/
 *.py[cod]
 .pytest_cache/
