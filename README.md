@@ -52,6 +52,12 @@ print(causes)            # one row per column, the likeliest candidates first
 
 To load weights from a folder on disk instead of downloading them, pass the folder: `DoKernel.from_pretrained("path/to/release")`.
 
+To try it without data of your own, run [`examples/quickstart.py`](examples/quickstart.py). It asks the same two questions of a small simulated table, where the true effects are known and printed next to the model's answers:
+
+```bash
+python examples/quickstart.py
+```
+
 ## Ask in plain language, through any AI model
 
 `dokernel.ask` lets a user ask in their own words. An AI model of your choice turns the question into a fixed query schema, DoKernel answers the query, and the AI model can put the answer back into a sentence.
@@ -131,6 +137,10 @@ python -m pytest
 
 The tests run on small untrained networks and need neither weights nor a network connection.
 
+## Benchmarks
+
+The folder [`benchmarks/`](benchmarks/README.md) scores the weights on public datasets where the effect of an intervention is known, next to standard baselines. The benchmarks run on this package, so they are also how to show that a change to the code improves the answers.
+
 ## Licences
 
 | What | Licence |
@@ -142,4 +152,4 @@ The two are separate on purpose. You may use and change the code for any purpose
 
 ## Contributing
 
-Contributions to the inference code, the tests and the documentation are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Training code and training data are not part of this repository.
+Contributions to the inference code, the benchmarks, the tests and the documentation are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Training code and training data are not part of this repository.
