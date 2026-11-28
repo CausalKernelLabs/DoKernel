@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import json
+import re
+import struct
+import sys
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import pandas as pd
+from matplotlib import pyplot
+from matplotlib.colors import to_hex, to_rgb
+from matplotlib.path import Path as Outline
+from matplotlib.transforms import Bbox
+
+from dokernel import plot
+
+ROOT = Path(__file__).resolve().parents[1]
+TOKENS = json.loads((ROOT / "dokernel" / "app" / "client" / "tokens.json").read_text())
+COLOURS = {token["name"]: token["value"] for token in TOKENS["color"]["tokens"]}
+
+
+def css(value: str) -> tuple[str, float]:
+    red, green, blue, share = re.fullmatch(r"rgba\((\d+), *(\d+), *(\d+), *([\d.]+)\)", value).groups()
+    return f"#{int(red):02X}{int(green):02X}{int(blue):02X}", float(share)
+
+
+def woff(tables: dict[bytes, bytes], packed: set[bytes]) -> bytes:
+    body, records, at = b"", b"", 44 + 20 * len(tables)
+    for tag, data in sorted(tables.items()):
+        stored = zlib.compress(data) if tag in packed else data
+        records += struct.pack(">4sIIII", tag, at, len(stored), len(data), 7)
+        body += stored + b"\0" * (-len(stored) % 4)
+        at += len(stored) + (-len(stored) % 4)
+    return struct.pack(">4sIIHHIHHIIIII", b"wOFF", 0x00010000, at, len(tables), 0, 0, 1, 0, 0, 0, 0, 0, 0) + records + body
+
+
+def faces(axes) -> list[str]:
+    return [to_hex(bar.get_facecolor()).upper() for bar in axes.patches]
+
+
+def edges(axes) -> list[str]:
+    return [to_hex(bar.get_edgecolor()).upper() for bar in axes.patches]
+
+
+class TokenTests(unittest.TestCase):
+    def test_the_colours_are_the_tokens(self):
+        named = {"ink": plot.INK, "ink-3": plot.INK_3, "dim": plot.DIM, "paper": plot.PAPER, "grid": plot.GRID, "up": plot.UP, "up-t": plot.UP_TEXT,
+                 "down": plot.DOWN, "down-t": plot.DOWN_TEXT, "y": plot.OBSERVED, "y-fill": plot.OBSERVED_FILL, "fx": plot.COMPUTED}
+        for name, value in named.items():
+            with self.subTest(token=name):
+                self.assertEqual(value, COLOURS[name])
+
+    def test_the_fills_are_the_tokens(self):
+        for name, colour, share in (("up-fill", plot.UP, plot.UP_FILL), ("down-fill", plot.DOWN, plot.DOWN_FILL), ("fx-fill", plot.COMPUTED, plot.COMPUTED_FILL)):
+            with self.subTest(token=name):
+                self.assertEqual(css(COLOURS[name]), (colour, share))
+
+    def test_the_card_is_the_tokens(self):
+        radius = {token["name"]: token["value"] for token in TOKENS["radius"]["tokens"]}
+        shadow = {token["name"]: token["value"] for token in TOKENS["shadow"]["tokens"]}
+        self.assertEqual(f"{plot.LINE / plot.PX:g}px", TOKENS["line"]["tokens"][0]["value"])
+        self.assertEqual(f"{plot.RADIUS / plot.PX:g}px", radius["r-control"])
+        self.assertTrue(shadow["window"].startswith(f"0 {plot.DROP / plot.PX:g}px 0 {plot.INK}"))
+
+    def test_the_fonts_are_the_tokens(self):
+        for role, (name, _) in plot.FAMILIES.items():
+            with self.subTest(role=role):
+                self.assertEqual(TOKENS["type"]["families"][role].split(",")[0].strip("'"), name)
+
+
+class FontTests(unittest.TestCase):
+    def test_a_woff_font_unpacks_into_its_tables(self):
+        tables = {b"cmap": b"abcde", b"glyf": b"g" * 400, b"head": b"12345678"}
+        font = plot.sfnt(woff(tables, packed={b"glyf"}))
+        version, count, search, selector, shift = struct.unpack(">IHHHH", font[:12])
+        self.assertEqual((version, count, search, selector, shift), (0x00010000, 3, 32, 1, 16))
+        for k, (tag, data) in enumerate(sorted(tables.items())):
+            name, checksum, offset, length = struct.unpack(">4sIII", font[12 + 16 * k : 28 + 16 * k])
+            self.assertEqual((name, checksum, length), (tag, 7, len(data)))
+            self.assertEqual(offset % 4, 0)
+            self.assertEqual(font[offset : offset + length], data)
+
+    def test_anything_else_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "WOFF"):
+            plot.sfnt(b"OTTO" + b"\0" * 60)
+
+    def test_every_bundled_font_unpacks(self):
+        packed = sorted(plot.BUNDLE.glob("*.woff"))
+        self.assertGreaterEqual(len(packed), 10)
+        for path in packed:
+            with self.subTest(font=path.name):
+                font = plot.sfnt(path.read_bytes())
+                count = struct.unpack(">H", font[4:6])[0]
+                tags = [font[12 + 16 * k : 16 + 16 * k] for k in range(count)]
+                self.assertIn(b"cmap", tags)
+                self.assertEqual(tags, sorted(tags))
+
+    def test_the_design_fonts_are_used(self):
+        self.assertEqual(plot.fonts(), {role: name for role, (name, _) in plot.FAMILIES.items()})
+
+    def test_a_font_that_cannot_be_loaded_falls_back(self):
+        with mock.patch.object(plot, "_fonts", None), mock.patch.dict(plot.FAMILIES, {"ui": ("No Such Font", "no-such-font")}):
+            self.assertEqual(plot.fonts()["ui"], "sans-serif")
+
+
+class OutlineTests(unittest.TestCase):
+    def test_a_path_becomes_an_outline(self):
+        drawn = plot.outline("M0 0H10V10Q5 15 0 10Z")
+        self.assertEqual(drawn.vertices.tolist(), [[0, 0], [10, 0], [10, 10], [5, 15], [0, 10], [0, 0]])
+        self.assertEqual(drawn.codes.tolist(), [Outline.MOVETO, Outline.LINETO, Outline.LINETO, Outline.CURVE3, Outline.CURVE3, Outline.CLOSEPOLY])
+
+    def test_small_letters_count_from_the_last_point(self):
+        drawn = plot.outline("m1 1l2 0v2h-2zm4 0c1 0 2 1 2 2")
+        self.assertEqual(drawn.vertices.tolist(), [[1, 1], [3, 1], [3, 3], [1, 3], [1, 1], [5, 1], [6, 1], [7, 2], [7, 3]])
+        self.assertEqual(drawn.codes.tolist()[5:], [Outline.MOVETO] + [Outline.CURVE4] * 3)
+
+    def test_points_after_a_move_are_lines(self):
+        drawn = plot.outline("M0 0 5 0 5 5")
+        self.assertEqual(drawn.vertices.tolist(), [[0, 0], [5, 0], [5, 5]])
+        self.assertEqual(drawn.codes.tolist(), [Outline.MOVETO, Outline.LINETO, Outline.LINETO])
+
+    def test_numbers_may_run_together(self):
+        self.assertEqual(plot.outline("M.5-1.5L1e1.25").vertices.tolist(), [[0.5, -1.5], [10, 0.25]])
+
+    def test_an_unknown_command_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "does not know"):
+            plot.outline("M0 0A5 5 0 0 1 10 10")
+
+    def test_a_path_that_stops_short_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "ends in the middle"):
+            plot.outline("M0 0L5")
+
+
+class BrandTests(unittest.TestCase):
+    def test_the_logo_is_the_mark_and_the_name(self):
+        shapes, box = plot.brand(plot.LOGO)
+        self.assertEqual(box, (2.5, -1.5, 293.59, 67.0))
+        self.assertEqual([colour for _, colour in shapes], ["#0b0b0b"] * 6 + ["#2f6bff", "#4da3ff", "#8fd0ff", "#0b0b0b"])
+        letters = shapes[-1][0]
+        self.assertEqual(int((letters.codes == Outline.MOVETO).sum()), int((letters.codes == Outline.CLOSEPOLY).sum()))
+        self.assertGreater(letters.get_extents().x0, 64)
+        self.assertLess(letters.get_extents().x1, 2.5 + 293.59)
+
+    def test_the_mark_alone_takes_its_colour_from_its_group(self):
+        shapes, box = plot.brand(plot.MARK)
+        self.assertEqual(box, (0.0, 0.0, 64.0, 64.0))
+        self.assertEqual([colour for _, colour in shapes], ["#0b0b0b"] * 6 + ["#2f6bff", "#4da3ff", "#8fd0ff"])
+        for shape, _ in shapes:
+            self.assertEqual((shape.get_extents().width, shape.get_extents().height), (14.0, 14.0))
+
+    def test_the_squares_of_the_logo_and_of_the_mark_are_the_same(self):
+        logo, mark = plot.brand(plot.LOGO)[0], plot.brand(plot.MARK)[0]
+        for (one, _), (other, _) in zip(logo, mark):
+            self.assertEqual(one.get_extents().bounds, other.get_extents().bounds)
+
+
+class SignedTests(unittest.TestCase):
+    def test_a_number_carries_its_sign(self):
+        self.assertEqual(plot.signed(0.314), "+0.31")
+        self.assertEqual(plot.signed(-3.268), plot.MINUS + "3.27")
+        self.assertEqual(plot.signed(12.34), "+12.3")
+        self.assertEqual(plot.signed(-11515.2), plot.MINUS + "11,515")
+
+    def test_nothing_has_no_sign(self):
+        self.assertEqual(plot.signed(0.0), "0.00")
+        self.assertEqual(plot.signed(-0.001), "0.00")
+
+
+class ChartTests(unittest.TestCase):
+    def tearDown(self):
+        pyplot.close("all")
+
+    def effects(self) -> pd.DataFrame:
+        table = pd.DataFrame({"column": ["load", "humidity", "temperature"], "effect": [-1.2, 0.0, 2.5], "spread": [0.1, 0.0, 0.2]})
+        table.attrs["outcome"] = "breakdowns"
+        return table
+
+    def test_effects_draws_a_bar_per_column_smallest_first(self):
+        axes = plot.effects(self.effects())
+        self.assertEqual([bar.get_width() for bar in axes.patches], [-1.2, 0.0, 2.5])
+        self.assertEqual([label.get_text() for label in axes.get_yticklabels()], ["load", "humidity", "temperature"])
+        self.assertEqual(axes.get_xlabel(), "change in breakdowns")
+        self.assertIn("What moves breakdowns", [text.get_text() for text in axes.figure.texts])
+
+    def test_effects_colours_a_bar_by_its_direction(self):
+        axes = plot.effects(self.effects())
+        self.assertEqual(edges(axes), [plot.DOWN, plot.DIM, plot.UP])
+        self.assertEqual(faces(axes), [to_hex(plot.tint(plot.DOWN, plot.DOWN_FILL)).upper(), plot.GRID, to_hex(plot.tint(plot.UP, plot.UP_FILL)).upper()])
+        self.assertEqual([note.get_text() for note in axes.texts], [plot.MINUS + "1.20", "0.00", "+2.50"])
+        self.assertEqual([to_hex(note.get_color()).upper() for note in axes.texts], [plot.DOWN_TEXT, plot.INK_3, plot.UP_TEXT])
+
+    def test_effects_takes_a_title_and_a_label(self):
+        axes = plot.effects(self.effects(), title="One push each", label="breakdowns a month")
+        self.assertEqual(axes.get_xlabel(), "breakdowns a month")
+        self.assertIn("One push each", [text.get_text() for text in axes.figure.texts])
+
+    def test_compare_draws_a_pair_per_row(self):
+        table = pd.DataFrame({"measured": [10.0, 20.0], "predicted": [9.0, 21.0]}, index=["red", "green"])
+        axes = plot.compare(table, title="Sensor", label="change")
+        self.assertEqual([bar.get_width() for bar in axes.patches], [10.0, 20.0, 9.0, 21.0])
+        self.assertEqual(edges(axes), [plot.OBSERVED] * 2 + [plot.COMPUTED] * 2)
+        self.assertEqual([label.get_text() for label in axes.get_yticklabels()], ["red", "green"])
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["measured", "predicted"])
+        self.assertTrue(axes.yaxis_inverted())
+
+    def test_compare_writes_a_fall_with_a_minus_sign(self):
+        axes = plot.compare(pd.DataFrame({"measured": [-80.0], "predicted": [20.0]}, index=["turned"]))
+        axes.figure.canvas.draw()
+        labels = [label.get_text() for label in axes.get_xticklabels()]
+        self.assertTrue(any(label.startswith(plot.MINUS) for label in labels))
+        self.assertFalse(any("-" in label for label in labels))
+
+    def test_compare_refuses_a_third_column(self):
+        with self.assertRaisesRegex(ValueError, "one or two columns"):
+            plot.compare(pd.DataFrame({"a": [1.0], "b": [2.0], "c": [3.0]}))
+
+    def test_a_chart_sits_on_a_paper_card_with_nothing_behind_it(self):
+        figure = plot.effects(self.effects()).figure
+        self.assertFalse(figure.patch.get_visible())
+        self.assertEqual([to_hex(card.get_facecolor()).upper() for card in figure.artists[:2]], [plot.INK, plot.PAPER])
+
+    def logo(self, figure) -> Bbox:
+        figure.canvas.draw()
+        return Bbox.union([part.get_window_extent() for part in figure.artists[2:]])
+
+    def test_a_chart_carries_the_logo_at_the_top_right_of_its_card(self):
+        for figure in (plot.effects(self.effects()).figure, plot.compare(pd.DataFrame({"measured": [1.0], "predicted": [2.0]}, index=["red"])).figure):
+            with self.subTest(chart=len(figure.legends)):
+                self.assertEqual(len(figure.artists), 2 + len(plot.brand(plot.LOGO)[0]))
+                drawn, title = self.logo(figure), figure.texts[0].get_window_extent()
+                wide, high = figure.get_size_inches() * figure.dpi
+                edge = plot.EDGE * figure.dpi
+                self.assertAlmostEqual(drawn.x1, wide - edge, delta=2.5)
+                self.assertAlmostEqual(drawn.height, plot.LOGO_HEIGHT * figure.dpi, delta=2.5)
+                self.assertAlmostEqual((drawn.y0 + drawn.y1) / 2, (title.y0 + title.y1) / 2, delta=4)
+                self.assertGreater(drawn.x0, title.x1 + plot.LOGO_GAP * figure.dpi - 1)
+                self.assertLess(drawn.y1, high - edge + 4)
+
+    def test_the_logo_can_be_left_off(self):
+        self.assertEqual(len(plot.effects(self.effects(), logo=False).figure.artists), 2)
+        self.assertEqual(len(plot.compare(pd.DataFrame({"measured": [1.0], "predicted": [2.0]}, index=["red"]), logo=False).figure.artists), 2)
+
+    def test_a_longer_title_leaves_room_for_the_mark_and_then_for_nothing(self):
+        parts = []
+        for length in range(40, 110, 3):
+            figure = plot.effects(self.effects(), title="x" * length).figure
+            parts.append(len(figure.artists) - 2)
+            if parts[-1]:
+                self.assertGreater(self.logo(figure).x0, figure.texts[0].get_window_extent().x1)
+            pyplot.close(figure)
+        self.assertEqual(sorted(set(parts), reverse=True), [len(plot.brand(plot.LOGO)[0]), len(plot.brand(plot.MARK)[0]), 0])
+        self.assertEqual(parts, sorted(parts, reverse=True))
+
+    def test_a_brand_file_that_cannot_be_read_leaves_the_logo_off(self):
+        self.addCleanup(plot.brand.cache_clear)
+        plot.brand.cache_clear()
+        with mock.patch.object(plot, "BRAND", ROOT / "no-such-folder"):
+            figure = plot.effects(self.effects()).figure
+        self.assertEqual(len(figure.artists), 2)
+
+    def test_a_chart_leaves_the_settings_as_they_were(self):
+        before = dict(matplotlib.rcParams)
+        plot.compare(pd.DataFrame({"measured": [1.0], "predicted": [2.0]}, index=["red"]))
+        self.assertEqual(dict(matplotlib.rcParams), before)
+
+    def test_a_chart_keeps_what_the_backend_switched_on_while_it_was_drawn(self):
+        subplots = pyplot.subplots
+
+        def first_figure_of_a_notebook(*args, **kwargs):
+            matplotlib.interactive(True)
+            return subplots(*args, **kwargs)
+
+        self.addCleanup(matplotlib.interactive, matplotlib.is_interactive())
+        matplotlib.interactive(False)
+        with mock.patch.object(pyplot, "subplots", first_figure_of_a_notebook):
+            plot.effects(self.effects())
+        self.assertTrue(matplotlib.is_interactive())
+
+    def test_the_theme_is_valid_settings(self):
+        with matplotlib.rc_context(plot.theme()):
+            self.assertEqual(to_rgb(matplotlib.rcParams["text.color"]), to_rgb(plot.INK))
+
+    def test_without_matplotlib_the_error_names_the_extra(self):
+        with mock.patch.dict(sys.modules, {"matplotlib": None}):
+            with self.assertRaisesRegex(ImportError, r"dokernel\[plot\]"):
+                plot.effects(self.effects())
+
+
+if __name__ == "__main__":
+    unittest.main()
