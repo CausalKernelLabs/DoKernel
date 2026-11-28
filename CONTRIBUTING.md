@@ -117,7 +117,8 @@ The package itself must stay free of any AI provider's library. Examples for a s
 ## Style
 
 - Match the code around your change: plain names, short functions, docstrings that say what a thing is for.
-- Keep the package self-contained. It may import the standard library and the dependencies declared in `pyproject.toml`, nothing else; a test enforces this.
+- Keep the package self-contained. It may import the standard library and the dependencies declared in `pyproject.toml`, nothing else; a test enforces this. matplotlib is optional: only `dokernel/plot.py` may import it, and only inside a function, so the package still imports without it.
+- Charts take their colours, line and corner from the same tokens as the pages (`dokernel/app/client/tokens.json`); `tests/test_plot.py` compares them.
 - Keep the benchmarks on the released package. They load models through `benchmarks/ask.py`, which uses the package's own table and prediction code, and never a copy of it.
 - Tests go in `tests/`, as `unittest.TestCase` classes, and must not need weights or a network connection.
 

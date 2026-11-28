@@ -1,0 +1,286 @@
+"""Charts in the DoKernel design system. They need matplotlib: pip install "dokernel[plot]"."""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import re
+import struct
+import zlib
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pandas as pd
+
+# The design tokens a chart uses (dokernel/app/client/tokens.json); a test keeps them in step.
+INK, INK_3, DIM, PAPER, GRID = "#1B1B3A", "#4A4E6A", "#5C607A", "#FFFFFF", "#DADEEC"
+UP, UP_TEXT, UP_FILL = "#F06A4F", "#B5361F", 0.28  # raises the outcome: line, text, share of the line in the fill
+DOWN, DOWN_TEXT, DOWN_FILL = "#0A7C7C", "#0A6E6E", 0.25  # lowers the outcome
+OBSERVED, OBSERVED_FILL = "#D6257F", "#FFD3E6"  # the outcome as measured
+COMPUTED, COMPUTED_FILL = "#6A3DE8", 0.22  # a value the model computed
+PX = 1 / 96  # the tokens are in CSS pixels; a figure is in inches
+LINE, RADIUS, DROP = 1.5 * PX, 8 * PX, 3 * PX  # the ink outline, the corner and the hard shadow of a card
+EDGE, HEAD, KEY = 0.27, 0.42, 0.3  # inches: the padding inside a card, the title line, the line of the legend
+FAMILIES = {"ui": ("Inter", "inter"), "mono": ("JetBrains Mono", "jetbrains-mono"), "title": ("Space Grotesk", "space-grotesk")}
+FALLBACK = {"ui": "sans-serif", "mono": "monospace", "title": "sans-serif"}
+BUNDLE = Path(__file__).resolve().parent / "app" / "web" / "bundle"  # the fonts the pages ship with
+BRAND = Path(__file__).resolve().parent / "app" / "web" / "assets" / "brand"  # the logo the pages ship with
+LOGO, MARK = "dokernel.svg", "mark.svg"  # the mark with the name, and the mark alone for a chart whose title leaves no room
+LOGO_HEIGHT, LOGO_GAP = 21 * PX, 14 * PX  # the logo in the head of a card, and the least room between it and the title
+MINUS = "−"
+
+_fonts: dict[str, str] | None = None
+
+
+def _matplotlib():
+    try:
+        import matplotlib
+        import matplotlib.pyplot  # noqa: F401
+    except ImportError as error:
+        raise ImportError('charts need matplotlib: pip install "dokernel[plot]"') from error
+    return matplotlib
+
+
+def sfnt(woff: bytes) -> bytes:
+    """A WOFF font unpacked into the plain font file inside it, which matplotlib can read."""
+    signature, flavor, _, count = struct.unpack(">4sIIH", woff[:14])
+    if signature != b"wOFF":
+        raise ValueError("not a WOFF font")
+    entries = [struct.unpack(">4sIIII", woff[44 + 20 * k : 64 + 20 * k]) for k in range(count)]
+    power = 1 << (count.bit_length() - 1)
+    header = struct.pack(">IHHHH", flavor, count, power * 16, power.bit_length() - 1, (count - power) * 16)
+    records, tables, at = b"", b"", 12 + 16 * count
+    for tag, offset, packed, length, checksum in entries:
+        data = woff[offset : offset + packed]
+        if packed != length:
+            data = zlib.decompress(data)
+        records += struct.pack(">4sIII", tag, checksum, at, length)
+        tables += data + b"\0" * (-length % 4)
+        at += length + (-length % 4)
+    return header + records + tables
+
+
+def fonts() -> dict[str, str]:
+    """The font to use for each role: the design system's if it can be loaded, else matplotlib's default."""
+    global _fonts
+    if _fonts is None:
+        manager = _matplotlib().font_manager.fontManager
+        folder = Path(_matplotlib().get_cachedir()) / "dokernel-fonts"
+        chosen = {}
+        for role, (name, stem) in FAMILIES.items():
+            if name not in {font.name for font in manager.ttflist}:
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                    for packed in sorted(BUNDLE.glob(f"{stem}-latin-*-normal-*.woff")):
+                        unpacked = folder / (packed.stem + ".ttf")
+                        if not unpacked.exists():
+                            unpacked.write_bytes(sfnt(packed.read_bytes()))
+                        manager.addfont(str(unpacked))
+                except (OSError, ValueError, RuntimeError, struct.error, zlib.error):
+                    pass
+            chosen[role] = name if name in {font.name for font in manager.ttflist} else FALLBACK[role]
+        _fonts = chosen
+    return _fonts
+
+
+def theme() -> dict:
+    """The design system as matplotlib settings, for charts of your own: `plt.rcParams.update(plot.theme())`."""
+    return {
+        "font.family": fonts()["ui"], "font.size": 9.5, "text.color": INK,
+        "figure.facecolor": PAPER, "axes.facecolor": PAPER, "savefig.facecolor": "auto",
+        "axes.edgecolor": INK, "axes.linewidth": 0.75, "axes.labelcolor": INK_3, "axes.labelsize": 9.5, "axes.labelpad": 7,
+        "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False,
+        "axes.titlesize": 12.5, "axes.titleweight": 700, "axes.titlelocation": "left", "axes.titlepad": 12,
+        "xtick.color": INK_3, "xtick.labelsize": 9, "xtick.major.size": 0, "xtick.major.pad": 6,
+        "ytick.color": INK, "ytick.labelsize": 10, "ytick.major.size": 0, "ytick.major.pad": 8,
+        "grid.color": GRID, "grid.linewidth": 0.75, "legend.frameon": False, "legend.fontsize": 9.5,
+    }
+
+
+@contextlib.contextmanager
+def _themed():
+    """The theme for the length of one chart. Only the theme's own settings are put back afterwards: a notebook's
+    backend switches others on while the first figure is made, and undoing those would hide every later chart."""
+    settings, chosen = _matplotlib().rcParams, theme()
+    before = {name: settings[name] for name in chosen}
+    settings.update(chosen)
+    try:
+        yield
+    finally:
+        settings.update(before)
+
+
+def tint(colour: str, share: float) -> tuple[float, float, float]:
+    """A colour at that share over paper, as one solid colour."""
+    from matplotlib.colors import to_rgb
+
+    return tuple(share * mark + (1 - share) * ground for mark, ground in zip(to_rgb(colour), to_rgb(PAPER)))
+
+
+def signed(value: float) -> str:
+    size = abs(value)
+    text = f"{size:,.0f}" if size >= 100 else f"{size:.1f}" if size >= 10 else f"{size:.2f}"
+    if float(text.replace(",", "")) == 0:
+        return text
+    return ("+" if value > 0 else MINUS) + text
+
+
+def outline(drawn: str):
+    """The `d` of an SVG path as a matplotlib path. Lines and curves only (M L H V Q C Z, either case)."""
+    from matplotlib.path import Path as Outline
+
+    points, codes, at, start, command = [], [], (0.0, 0.0), (0.0, 0.0), ""
+    parts = re.findall(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", drawn)
+    numbers = {"M": 2, "L": 2, "H": 1, "V": 1, "Q": 4, "C": 6, "Z": 0}
+    k = 0
+    while k < len(parts):
+        if parts[k].isalpha():
+            command, k = parts[k], k + 1
+        kind, relative = command.upper(), command.islower()
+        if kind not in numbers:
+            raise ValueError(f"an SVG path command this reader does not know: {command!r}")
+        values = [float(value) for value in parts[k : k + numbers[kind]]]
+        if len(values) < numbers[kind]:
+            raise ValueError("an SVG path that ends in the middle of a command")
+        k += numbers[kind]
+        if kind == "Z":
+            points.append(start)
+            codes.append(Outline.CLOSEPOLY)
+            at = start
+            continue
+        if kind == "H":
+            pairs = [(values[0] + (at[0] if relative else 0.0), at[1])]
+        elif kind == "V":
+            pairs = [(at[0], values[0] + (at[1] if relative else 0.0))]
+        else:
+            pairs = [(x + (at[0] if relative else 0.0), y + (at[1] if relative else 0.0)) for x, y in zip(values[0::2], values[1::2])]
+        points.extend(pairs)
+        codes.extend({"M": [Outline.MOVETO], "Q": [Outline.CURVE3] * 2, "C": [Outline.CURVE4] * 3}.get(kind, [Outline.LINETO]))
+        at = pairs[-1]
+        if kind == "M":
+            start, command = at, "l" if relative else "L"
+    return Outline(points, codes)
+
+
+@functools.lru_cache(maxsize=None)
+def brand(name: str):
+    """A drawing from the brand folder: its shapes as (matplotlib path, colour), and its view box (x, y, width, height)."""
+    from matplotlib.patches import BoxStyle
+
+    root = ElementTree.parse(BRAND / name).getroot()
+    shapes = []
+
+    def read(node, colour):
+        colour = node.get("fill", colour)
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag == "rect":
+            x, y, wide, high = (float(node.get(key, 0)) for key in ("x", "y", "width", "height"))
+            shapes.append((BoxStyle.Round(pad=0, rounding_size=float(node.get("rx", 0)))(x, y, wide, high, 1), colour))
+        elif tag == "path":
+            shapes.append((outline(node.get("d", "")), colour))
+        for child in node:
+            read(child, colour)
+
+    read(root, "#000000")
+    return tuple(shapes), tuple(float(value) for value in root.get("viewBox").split())
+
+
+def _logo(figure, title) -> None:
+    """The DoKernel logo in the head of a card, at the right, level with the title. Left out if the brand file cannot be read."""
+    from matplotlib.patches import PathPatch
+    from matplotlib.transforms import Affine2D
+
+    width, height = figure.get_size_inches()
+    taken = title.get_window_extent().x1 / figure.dpi + LOGO_GAP
+    try:
+        for name in (LOGO, MARK):
+            shapes, (x, y, wide, high) = brand(name)
+            scale = LOGO_HEIGHT / high
+            left = width - EDGE - wide * scale
+            if left >= taken:
+                break
+        else:
+            return
+    except (OSError, ValueError, ElementTree.ParseError):
+        return
+    middle = height - EDGE - title.get_fontsize() / 72 * 0.5
+    place = Affine2D().translate(-x, -y).scale(scale, -scale).translate(left, middle + LOGO_HEIGHT / 2) + figure.dpi_scale_trans
+    for shape, colour in shapes:
+        figure.add_artist(PathPatch(shape, facecolor=colour, edgecolor="none", transform=place, zorder=3))
+
+
+def _figure(rows: int, row: float, legend: bool):
+    pyplot = _matplotlib().pyplot
+    return pyplot.subplots(figsize=(7, row * rows + 2 * EDGE + HEAD + (KEY if legend else 0) + 0.62))
+
+
+def _card(figure, axes, title: str, legend: bool, logo: bool) -> None:
+    """The window of the design system around a chart: paper, an ink outline, a hard shadow, the title and the logo in its head."""
+    from matplotlib.patches import FancyBboxPatch
+
+    width, height = figure.get_size_inches()
+    left, top = EDGE / width, 1 - EDGE / height
+    figure.tight_layout(pad=0, rect=(left, (EDGE + DROP) / height, 1 - left, 1 - (EDGE + HEAD + (KEY if legend else 0)) / height))
+    head = figure.text(left, top, title, ha="left", va="top", family=fonts()["title"], size=12.5, weight=700, color=INK)
+    if legend:
+        figure.legend(*axes.get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(left, 1 - (EDGE + HEAD - 0.06) / height),
+                      ncols=2, borderpad=0, borderaxespad=0, handlelength=1.0, handleheight=1.0, handletextpad=0.5, columnspacing=1.5)
+    figure.patch.set_visible(False)
+    shape = f"round,pad=0,rounding_size={RADIUS}"
+    for lift, fill, order in ((0.0, INK, -3), (DROP, PAPER, -2)):
+        figure.add_artist(FancyBboxPatch(
+            (LINE, lift + LINE), width - 2 * LINE, height - DROP - 2 * LINE, boxstyle=shape, transform=figure.dpi_scale_trans,
+            facecolor=fill, edgecolor=INK, linewidth=LINE * 72, zorder=order,
+        ))
+    if logo:
+        _logo(figure, head)
+
+
+def effects(table: pd.DataFrame, *, title: str | None = None, label: str | None = None, logo: bool = True):
+    """The table of `DoKernel.effects()` as bars around zero: coral raises the outcome, teal lowers it. Returns the axes.
+    `logo=False` leaves the DoKernel logo off the chart."""
+    bars = (table.set_index("column")["effect"] if "column" in table.columns else table["effect"]).astype(float).sort_values()
+    outcome = table.attrs.get("outcome", "the outcome")
+    with _themed():
+        figure, axes = _figure(len(bars), 0.44, legend=False)
+        for position, value in enumerate(bars):
+            if signed(value)[0] == "+":
+                line, text, fill = UP, UP_TEXT, tint(UP, UP_FILL)
+            elif signed(value)[0] == MINUS:
+                line, text, fill = DOWN, DOWN_TEXT, tint(DOWN, DOWN_FILL)
+            else:
+                line, text, fill = DIM, INK_3, GRID
+            axes.barh(position, value, height=0.58, facecolor=fill, edgecolor=line, linewidth=1.3)
+            axes.annotate(signed(value), (value, position), xytext=(7 if value >= 0 else -7, 0), textcoords="offset points",
+                          ha="left" if value >= 0 else "right", va="center", family=fonts()["mono"], weight=700, size=9.5, color=text)
+        axes.set_yticks(range(len(bars)), [str(name) for name in bars.index])
+        axes.axvline(0, color=INK, linewidth=0.75)
+        axes.margins(x=0.2, y=0.08)
+        axes.set_xlabel(label or f"change in {outcome}")
+        _card(figure, axes, title or f"What moves {outcome}", legend=False, logo=logo)
+    return axes
+
+
+def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None = None, logo: bool = True):
+    """One or two columns as bars, a pair per row: the first in the colour of a measurement, the second in that of an answer of the model. Returns the axes.
+    `logo=False` leaves the DoKernel logo off the chart."""
+    if not 1 <= len(table.columns) <= 2:
+        raise ValueError("compare() draws one or two columns: what was measured, then what the model computed")
+    styles = [(OBSERVED, OBSERVED_FILL), (COMPUTED, tint(COMPUTED, COMPUTED_FILL))]
+    thickness = 0.76 / len(table.columns)
+    with _themed():
+        figure, axes = _figure(len(table), 0.56, legend=True)
+        for k, (name, (line, fill)) in enumerate(zip(table.columns, styles)):
+            places = [row + (k - (len(table.columns) - 1) / 2) * thickness for row in range(len(table))]
+            axes.barh(places, table[name].astype(float), height=thickness * 0.86, facecolor=fill, edgecolor=line, linewidth=1.3, label=str(name))
+        axes.set_yticks(range(len(table)), [str(name) for name in table.index])
+        axes.invert_yaxis()
+        axes.grid(axis="x")
+        axes.set_axisbelow(True)
+        axes.axvline(0, color=INK, linewidth=0.75)
+        axes.xaxis.set_major_formatter(lambda value, _: (f"{value:,.0f}" if float(value).is_integer() else f"{value:,g}").replace("-", MINUS))
+        axes.margins(x=0.06, y=0.06)
+        if label:
+            axes.set_xlabel(label)
+        _card(figure, axes, title or "Measured and computed", legend=True, logo=logo)
+    return axes
