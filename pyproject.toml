@@ -29,7 +29,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+plot = ["matplotlib>=3.7"]
+test = ["pytest>=8", "matplotlib>=3.7"]
 
 [project.scripts]
 dok = "dokernel.app.cli:main"
