@@ -1,0 +1,32 @@
+
+# Everything at the top level is ignored unless it is un-ignored here, so local
+# working files, credentials, datasets and virtual environments can never be
+# committed by accident. To publish a new top-level file or folder, add a line
+# for it in the list.
+/*
+
+!/.gitignore
+!/.github/
+!/dokernel/
+!/tests/
+!/benchmarks/
+!/docs/
+!/pyproject.toml
+!/README.md
+!/LICENSE
+!/WEIGHTS_LICENSE.md
+!/CONTRIBUTING.md
+!/CODE_OF_CONDUCT.md
+!/SECURITY.md
+
+# Never published, even inside the folders above
+/tests/synthetic/
+# what a benchmark downloads on first use, and what it writes
+/benchmarks/**/data/
+/benchmarks/**/results/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+.DS_Store
