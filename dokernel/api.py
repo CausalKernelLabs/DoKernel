@@ -1,0 +1,294 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+
+from . import hub
+from .predict import device_for, means
+from .preprocessing import Table, table
+
+MIN_ROWS = 10  # fewer rows than this leave too little evidence to ask anything of
+PUSHES = (-2.0, -1.0, -0.5, 0.5, 1.0, 2.0)  # attribute(): the pushes tried on every column, in its standard deviations
+
+
+@dataclass(frozen=True)
+class Effect:
+    outcome: str
+    column: str
+    change: float  # the push, in the column's own units
+    change_sd: float  # the same push in the column's standard deviations
+    effect: float  # the predicted move of the outcome, in its own units
+    effect_sd: float  # the same move in the outcome's standard deviations
+    spread: float  # standard deviation of `effect` across the repeats; 0 with one repeat
+    baseline: float  # the predicted outcome of the asked rows with no push
+    rows: int  # rows of the pool
+    asked: int  # of which asked, averaged over the repeats
+
+    def __str__(self) -> str:
+        return (
+            f"do({self.column} {self.change:+g}) moves {self.outcome} by {self.effect:+.4g} "
+            f"(±{self.spread:.2g} across repeats), from {self.baseline:.4g}"
+        )
+
+
+@dataclass
+class Probe:
+    moves: np.ndarray  
+    moves_sd: np.ndarray  
+    pushes_sd: np.ndarray 
+    clipped: np.ndarray  
+    baselines: np.ndarray
+    scales: dict[str, np.ndarray] 
+    rows: int  
+    asked: float
+
+
+def draw(frame: pd.DataFrame, seed: tuple[int, ...], max_rows: int, hide: float) -> tuple[pd.DataFrame, np.ndarray]:
+    rows = min(max_rows, len(frame))
+    pool = frame.iloc[np.random.default_rng([*seed, 0]).choice(len(frame), rows, replace=False)].reset_index(drop=True)
+    asked = np.random.default_rng([*seed, 1]).random(rows) < hide
+    asked[0], asked[-2:] = True, False
+    return pool, asked
+
+
+def crossing(pushes: np.ndarray, moves: np.ndarray, wanted: float) -> float:
+    candidates = []
+    for side in (1.0, -1.0):
+        chosen = sorted((p, m) for p, m in zip(pushes * side, moves) if p > 0)
+        before_push, before_move = 0.0, 0.0
+        for push, move in chosen:
+            low, high = min(before_move, move), max(before_move, move)
+            if low <= wanted <= high and move != before_move:
+                candidates.append(side * (before_push + (wanted - before_move) * (push - before_push) / (move - before_move)))
+                break
+            before_push, before_move = push, move
+    return min(candidates, key=abs) if candidates else float("nan")
+
+
+class DoKernel:
+    def __init__(self, model, device: str | torch.device = "auto") -> None:
+        self.device = device_for(device) if isinstance(device, str) else device
+        self.model = model.to(self.device).eval()
+
+    @classmethod
+    def from_pretrained(cls, source: str | Path | None = None, *, revision: str | None = None, device: str = "auto") -> DoKernel:
+        return cls(hub.load(source, revision=revision), device=device)
+
+    @property
+    def max_features(self) -> int:
+        return self.model.max_features
+
+    @property
+    def bound(self) -> float:
+        return float(self.model.bound)
+
+
+    def _columns(self, data: pd.DataFrame, outcome: str, columns: list[str] | None) -> list[str]:
+        chosen = list(data.columns) if columns is None else list(columns)
+        if outcome not in chosen:
+            raise ValueError(f"outcome {outcome!r} is not one of the columns")
+        if len(data) < MIN_ROWS:
+            raise ValueError(f"the table has {len(data)} rows; at least {MIN_ROWS} are needed")
+        return chosen
+
+    def _table(self, pool: pd.DataFrame, columns: list[str], outcome: str) -> Table:
+        features = len(columns) - 1
+        slots = features if getattr(self.model, "any_width", False) and features <= self.max_features else self.max_features
+        return table(pool, columns, target=outcome, slots=slots, clip=self.bound)
+
+    def _probe(
+        self,
+        data: pd.DataFrame,
+        chosen: list[str],
+        outcome: str,
+        pushes: list[tuple[str, float]],
+        *,
+        in_sd: bool,
+        clip: bool,
+        repeats: int,
+        seed: int,
+        max_rows: int,
+        hide: float,
+        batch_size: int,
+    ) -> Probe:
+        repeats, count = max(1, repeats), len(pushes)
+        moves_sd, sent = np.zeros((repeats, count)), np.zeros((repeats, count))
+        moves, baselines, asked_rows = np.zeros((repeats, count)), np.zeros(repeats), np.zeros(repeats)
+        clipped = np.zeros(count, dtype=bool)
+        scales = {name: np.zeros(repeats) for name in chosen}
+        rows = 0
+        for repeat in range(repeats):
+            pool, asked = draw(data[chosen], (seed, repeat), max_rows, hide)
+            built = self._table(pool, chosen, outcome)
+            shifts = torch.zeros(1 + count, built.x.shape[2])
+            for k, (name, size) in enumerate(pushes):
+                push = float(size) if in_sd else float(size) / float(built.scale[name])
+                if abs(push) > self.bound:
+                    if not clip:
+                        raise ValueError(
+                            f"a change of {size:g} is {push:+.1f} standard deviations of {name!r}; "
+                            f"the model reads pushes up to ±{self.bound:g}"
+                        )
+                    push, clipped[k] = float(np.sign(push)) * self.bound, True
+                shifts[1 + k, built.slot(name)] = push
+                sent[repeat, k] = push
+            answers = means(self.model, built.x, built.shown, built.y, torch.tensor(asked), shifts, batch_size).numpy().astype(float)
+            centre, scale = float(built.centre[outcome]), float(built.scale[outcome])
+            moves_sd[repeat] = answers[1:] - answers[0]
+            moves[repeat] = moves_sd[repeat] * scale
+            baselines[repeat] = answers[0] * scale + centre
+            asked_rows[repeat] = int(asked.sum())
+            for name in chosen:
+                scales[name][repeat] = float(built.scale[name])
+            rows = len(pool)
+        return Probe(moves, moves_sd, sent, clipped, baselines, scales, rows, float(asked_rows.mean()))
+
+
+    def intervene(
+        self,
+        data: pd.DataFrame,
+        *,
+        outcome: str,
+        column: str,
+        change: float,
+        columns: list[str] | None = None,
+        repeats: int = 3,
+        seed: int = 0,
+        max_rows: int = 512,
+        hide: float = 0.2,
+        batch_size: int = 4,
+    ) -> Effect:
+        chosen = self._columns(data, outcome, columns)
+        if column not in chosen or column == outcome:
+            raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
+        probe = self._probe(data, chosen, outcome, [(column, change)], in_sd=False, clip=False,
+                            repeats=repeats, seed=seed, max_rows=max_rows, hide=hide, batch_size=batch_size)
+        effects = probe.moves[:, 0]
+        return Effect(
+            outcome=outcome,
+            column=column,
+            change=float(change),
+            change_sd=float(probe.pushes_sd[:, 0].mean()),
+            effect=float(effects.mean()),
+            effect_sd=float(probe.moves_sd[:, 0].mean()),
+            spread=float(effects.std(ddof=1)) if len(effects) > 1 else 0.0,
+            baseline=float(probe.baselines.mean()),
+            rows=probe.rows,
+            asked=int(round(probe.asked)),
+        )
+
+    def effects(
+        self,
+        data: pd.DataFrame,
+        *,
+        outcome: str,
+        changes: Mapping[str, float],
+        columns: list[str] | None = None,
+        clip: bool = False,
+        repeats: int = 3,
+        seed: int = 0,
+        max_rows: int = 512,
+        hide: float = 0.2,
+        batch_size: int = 4,
+    ) -> pd.DataFrame:
+        """What does each of several pushes do to the outcome, one at a time?
+
+        `changes` maps a column to its push, in the column's own units. Every
+        push is asked on its own, of the same rows, so the answers compare like
+        with like. One row per column comes back, in the order given:
+
+            change      the push, in the column's own units
+            change_sd   the push as sent, in the column's standard deviations
+            effect      the predicted move of the outcome, in its own units
+            effect_sd   the same move in the outcome's standard deviations
+            spread      standard deviation of `effect` across the repeats
+            clipped     whether the push was cut back to the model's bound
+
+        A push larger than the model's bound is an error unless `clip`, which
+        cuts it back to the bound and says so in `clipped`.
+        """
+        chosen = self._columns(data, outcome, columns)
+        pushed = list(changes)
+        bad = [name for name in pushed if name not in chosen or name == outcome]
+        if bad:
+            raise ValueError(f"columns to push must be among the columns and not the outcome: {bad}")
+        if not pushed:
+            raise ValueError("no changes were given")
+        probe = self._probe(data, chosen, outcome, [(name, float(changes[name])) for name in pushed], in_sd=False, clip=clip,
+                            repeats=repeats, seed=seed, max_rows=max_rows, hide=hide, batch_size=batch_size)
+        several = len(probe.moves) > 1
+        result = pd.DataFrame({
+            "column": pushed,
+            "change": [float(changes[name]) for name in pushed],
+            "change_sd": probe.pushes_sd.mean(axis=0),
+            "effect": probe.moves.mean(axis=0),
+            "effect_sd": probe.moves_sd.mean(axis=0),
+            "spread": probe.moves.std(axis=0, ddof=1) if several else np.zeros(len(pushed)),
+            "clipped": probe.clipped,
+        })
+        result.attrs.update(outcome=outcome, baseline=float(probe.baselines.mean()), rows=probe.rows)
+        return result
+
+    def attribute(
+        self,
+        data: pd.DataFrame,
+        *,
+        outcome: str,
+        change: float,
+        relative: bool = True,
+        columns: list[str] | None = None,
+        pushes: tuple[float, ...] = PUSHES,
+        repeats: int = 3,
+        seed: int = 0,
+        max_rows: int = 512,
+        hide: float = 0.2,
+        batch_size: int = 4,
+    ) -> pd.DataFrame:
+
+        chosen = self._columns(data, outcome, columns)
+        features = [c for c in chosen if c != outcome]
+        if not features:
+            raise ValueError("the table needs at least one column besides the outcome")
+        tried = np.asarray(sorted(set(float(p) for p in pushes)), dtype=float)
+        if len(tried) == 0 or (tried == 0).any() or (np.abs(tried) > self.bound).any():
+            raise ValueError(f"pushes must be non-zero and within ±{self.bound:g} standard deviations")
+        mean = float(data[outcome].mean())
+        if relative and abs(mean) <= 1e-9 * max(1.0, float(data[outcome].abs().max())):
+            raise ValueError(f"the mean of {outcome!r} is zero, so a relative change has no size; give the change in its own units with relative=False")
+        wanted = float(change) * mean if relative else float(change)
+        if wanted == 0:
+            raise ValueError("the requested change is zero")
+
+        probe = self._probe(data, chosen, outcome, [(name, float(push)) for name in features for push in tried], in_sd=True, clip=False,
+                            repeats=repeats, seed=seed, max_rows=max_rows, hide=hide, batch_size=batch_size)
+        moves = probe.moves.reshape(len(probe.moves), len(features), len(tried))  # the outcome's move, in its own units
+        response = moves.mean(axis=0)
+        slopes = (moves * tried).sum(axis=2) / float((tried**2).sum())  # per repeat and column: least squares through zero
+        records = []
+        for i, name in enumerate(features):
+            needed, scale = crossing(tried, response[i], wanted), float(probe.scales[name].mean())
+            records.append({
+                "column": name,
+                "needed_change": needed * scale,
+                "needed_change_sd": needed,
+                "reachable": bool(np.isfinite(needed)),
+                "effect_per_unit": float(slopes[:, i].mean() / scale),
+                "effect_per_sd": float(slopes[:, i].mean()),
+                "largest_move": float(np.sign(wanted) * np.max(np.sign(wanted) * response[i])),
+                "spread": float(slopes[:, i].std(ddof=1)) if len(slopes) > 1 else 0.0,
+            })
+        result = pd.DataFrame.from_records(records)
+        order = np.lexsort((-(np.sign(wanted) * result["largest_move"]).to_numpy(), result["needed_change_sd"].abs().fillna(np.inf).to_numpy(), ~result["reachable"].to_numpy()))
+        result = result.iloc[order].reset_index(drop=True)
+        result.attrs.update(outcome=outcome, requested_move=wanted, relative_change=float(change) if relative else None, pushes=tuple(tried.tolist()))
+        return result
+
+    def answer(self, query, table: pd.DataFrame, **options):
+        from .ask import answer, parse_query
+
+        return answer(self, parse_query(query), table, **options)
