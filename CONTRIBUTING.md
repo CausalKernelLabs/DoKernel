@@ -4,7 +4,7 @@ Thank you for helping. This page says what belongs in this repository, how to se
 
 ## What this repository is
 
-It holds the **inference code** for DoKernel: loading released weights, preparing a table, and answering questions with the model.
+It holds the **inference code** for DoKernel: loading released weights, preparing a table, and answering questions with the model. It also holds the **benchmarks** that score the released weights on public datasets.
 
 Welcome here:
 
@@ -12,6 +12,8 @@ Welcome here:
 - Clearer errors, documentation and examples.
 - Speed and memory improvements that do not change answers.
 - New ways of asking the existing model, built on `intervene()`.
+- Changes that make the answers better with the weights as they are, such as steps that clean, encode or choose the rows and columns of a table before it is prepared for the model. Show the gain on the benchmarks; see [below](#show-the-effect-on-the-benchmarks).
+- New benchmarks, and tests that measure the model on data with a known answer.
 
 Not part of this repository:
 
@@ -67,6 +69,26 @@ Weights record the contract version they were trained under, and loading refuses
 
 Changes that are safe: adding a new check that refuses bad input with a clear error, as long as valid tables come out exactly as before.
 
+## Show the effect on the benchmarks
+
+The folder [`benchmarks/`](benchmarks/README.md) scores the released weights on public datasets where the effect of an intervention is known. The benchmarks build their tables and get their answers through this package, so a change to the inference code changes their scores.
+
+If your pull request claims that answers get better, show it there:
+
+```bash
+pip install -r benchmarks/requirements.txt
+python benchmarks/csuite/compare.py --out benchmarks/csuite/results/before   # on main
+python benchmarks/csuite/compare.py --out benchmarks/csuite/results/after    # on your branch
+```
+
+Put both headline tables in the pull request, with the commands you ran. Use the same weights, seeds and rows for both runs, a fresh `--out` folder for each, and report every benchmark you ran, not only the one that improved. [`benchmarks/README.md`](benchmarks/README.md) lists the datasets, what each one downloads on first use, and how to add a benchmark.
+
+The benchmarks are not part of `python -m pytest`: they download datasets and need the weights. Their shared core has tests that need neither:
+
+```bash
+python -m pytest benchmarks/test_ask.py benchmarks/test_cli.py benchmarks/test_score.py benchmarks/test_graph_questions.py
+```
+
 ## The query schema is a contract too
 
 `CausalQuery` in `dokernel/ask/schema.py` is what AI models are asked to fill in, so every integration depends on its field names and meanings. Adding an optional field to `Answer` is safe. Renaming or removing a field of `CausalQuery`, or changing what one means, breaks existing integrations: open an issue first.
@@ -77,6 +99,7 @@ The package itself must stay free of any AI provider's library. Examples for a s
 
 - Match the code around your change: plain names, short functions, docstrings that say what a thing is for.
 - Keep the package self-contained. It may import the standard library and the dependencies declared in `pyproject.toml`, nothing else; a test enforces this.
+- Keep the benchmarks on the released package. They load models through `benchmarks/ask.py`, which uses the package's own table and prediction code, and never a copy of it.
 - Tests go in `tests/`, as `unittest.TestCase` classes, and must not need weights or a network connection.
 
 ## Pull requests
