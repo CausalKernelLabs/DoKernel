@@ -27,17 +27,22 @@ def predict(model, x: Tensor, shown: Tensor, y: Tensor, asked: Tensor, shift: Te
 
 
 @torch.no_grad()
-def means(model, x: Tensor, shown: Tensor, y: Tensor, asked: Tensor, shifts: Tensor, batch_size: int = 4) -> Tensor:
-    """The model's mean answer over the asked rows, once per row of `shifts`."""
+def answers(model, x: Tensor, shown: Tensor, y: Tensor, asked: Tensor, shifts: Tensor, batch_size: int = 4, histograms: bool = False):
     device = next(model.parameters()).device
     x, shown, y, mask = x.to(device), shown.to(device), y.to(device), asked.to(device)
-    answers = []
+    rows, masses = [], []
     for start in range(0, len(shifts), max(1, batch_size)):
         chunk = shifts[start : start + max(1, batch_size)].to(device)
         k = len(chunk)
         logits = model(x.expand(k, -1, -1), shown.expand(k, -1), y.expand(k, -1), mask.unsqueeze(0).expand(k, -1), chunk)
-        answers.append(model.mean(logits)[:, mask].mean(dim=1).cpu())
-    return torch.cat(answers)
+        rows.append(model.mean(logits)[:, mask].cpu())
+        if histograms:
+            masses.append(logits[:, mask].softmax(dim=-1).cpu())
+    return (torch.cat(rows), torch.cat(masses)) if histograms else torch.cat(rows)
+
+
+def means(model, x: Tensor, shown: Tensor, y: Tensor, asked: Tensor, shifts: Tensor, batch_size: int = 4) -> Tensor:
+    return answers(model, x, shown, y, asked, shifts, batch_size).mean(dim=1)
 
 
 def outside(histograms: Tensor, centres: Tensor, bin_width: float, low: float, high: float) -> Tensor:
