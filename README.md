@@ -58,6 +58,17 @@ To try it without data of your own, run [`examples/quickstart.py`](examples/quic
 python examples/quickstart.py
 ```
 
+## The sheet and the `dok` command
+
+DoKernel also runs as a spreadsheet on your own machine, and as a command for your shell:
+
+```bash
+dok serve examples/machines.csv     # opens the sheet in your browser
+dok do temperature=75               # the same question from a shell
+```
+
+Select a column in the sheet and choose **Intervene** to see what setting it does to the outcome, or **Suppress** to leave it out. [docs/app.md](docs/app.md) explains each number.
+
 ## Ask in plain language, through any AI model
 
 `dokernel.ask` lets a user ask in their own words. An AI model of your choice turns the question into a fixed query schema, DoKernel answers the query, and the AI model can put the answer back into a sentence.
