@@ -1,12 +1,10 @@
-<div align="center">
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CausalKernelLabs/.github/HEAD/profile/assets/mark_on_dark.svg">
-<img src="https://raw.githubusercontent.com/CausalKernelLabs/.github/HEAD/profile/assets/mark.svg" width="96" height="96" alt="DoKernel">
-</picture>
-<h1>DoKernel</h1>
-<p>A foundation model for cause and effect in tables.</p>
-<p>By <a href="https://github.com/CausalKernelLabs">Causal Kernel Labs</a></p>
-</div>
+![DoKernel](https://raw.githubusercontent.com/CausalKernelLabs/.github/HEAD/profile/assets/mark.svg)
+
+# DoKernel
+
+A foundation model for cause and effect in tables.
+
+By [Causal Kernel Labs](https://github.com/CausalKernelLabs)
 
 DoKernel reads a table of data and answers questions about an outcome column that you choose. It needs no training on your data, and runs inference in a single forward pass.
 
@@ -36,9 +34,7 @@ The two questions are the same in each industry:
 
 ## Architecture
 
-<p align="center">
-<img src="docs/images/architecture.svg" width="730" alt="A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.">
-</p>
+![A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.](docs/images/architecture.svg)
 
 DoKernel is a transformer that was trained on synthetic tables only. When you use it, the weights are frozen: the model reads a real table that it did not see in training.
 
@@ -75,7 +71,7 @@ print(causes)            # one row per column, the likeliest candidates first
 
 To load weights from a folder on disk instead of downloading them, pass the folder: `DoKernel.from_pretrained("path/to/release")`.
 
-To try it without data of your own, run [`examples/quickstart.py`](examples/quickstart.py). It asks the same two questions of a small simulated table, where the true effects are known and printed next to the model's answers:
+To try it without data of your own, run `[examples/quickstart.py](examples/quickstart.py)`. It asks the same two questions of a small simulated table, where the true effects are known and printed next to the model's answers:
 
 ```bash
 python examples/quickstart.py
@@ -94,9 +90,7 @@ dok do temperature=75               # the same question from a shell
 
 The sheet shows your table as it is. To see what a change does, set one column and read the outcome:
 
-<p align="center">
-<img src="docs/images/sheet_intervention.png" width="820" alt="The sheet with the column temperature set to 75.14. A column named expected shows the predicted outcome of each row. The Effect window shows the expected mean of breakdowns, 47.53, its change, +2.56, two curves and a slider.">
-</p>
+![The sheet with the column temperature set to 75.14. A column named expected shows the predicted outcome of each row. The Effect window shows the expected mean of breakdowns, 47.53, its change, +2.56, two curves and a slider.](docs/images/sheet_intervention.png)
 
 1. Select a column by its letter.
 2. Choose **Intervene**.
@@ -126,9 +120,7 @@ The schema names five kinds of question. The released model answers `interventio
 
 ## How an intervention runs
 
-<p align="center">
-<img src="docs/images/intervention.svg" width="730" alt="Rows of a table are split into evidence rows, which keep their outcome, and asked rows, whose outcome is hidden. DoKernel reads the evidence and answers the asked rows two times: as they are, and with one column pushed. The difference between the two answers is the effect.">
-</p>
+![Rows of a table are split into evidence rows, which keep their outcome, and asked rows, whose outcome is hidden. DoKernel reads the evidence and answers the asked rows two times: as they are, and with one column pushed. The difference between the two answers is the effect.](docs/images/intervention.svg)
 
 `intervene()` and `attribute()` put the question to the model in the same way:
 
@@ -181,7 +173,7 @@ Columns that hold only 0s and 1s can be spread into continuous values before ask
 
 ## How a table is prepared
 
-Before the model sees a table, each column is standardized, clipped, rounded to one decimal place and padded to the model's width. The released weights were trained on tables prepared in exactly this way, so the steps are fixed by a written contract in [`dokernel/preprocessing/contract.py`](dokernel/preprocessing/contract.py) and guarded by tests that fail if the output ever changes. See [CONTRIBUTING.md](CONTRIBUTING.md) before touching that code.
+Before the model sees a table, each column is standardized, clipped, rounded to one decimal place and padded to the model's width. The released weights were trained on tables prepared in exactly this way, so the steps are fixed by a written contract in `[dokernel/preprocessing/contract.py](dokernel/preprocessing/contract.py)` and guarded by tests that fail if the output ever changes. See [CONTRIBUTING.md](CONTRIBUTING.md) before touching that code.
 
 ## Limits
 
@@ -198,7 +190,7 @@ The tests run on small untrained networks and need neither weights nor a network
 
 ## Benchmarks
 
-The folder [`benchmarks/`](benchmarks/README.md) scores the weights on public datasets where the effect of an intervention is known, next to standard baselines. The benchmarks run on this package, so they are also how to show that a change to the code improves the answers.
+The folder `[benchmarks/](benchmarks/README.md)` scores the weights on public datasets where the effect of an intervention is known, next to standard baselines. The benchmarks run on this package, so they are also how to show that a change to the code improves the answers.
 
 ## Licences
 
