@@ -1,25 +1,44 @@
-<div align="center">
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CausalKernelLabs/.github/HEAD/profile/assets/mark_on_dark.svg">
-<img src="https://raw.githubusercontent.com/CausalKernelLabs/.github/HEAD/profile/assets/mark.svg" width="96" height="96" alt="DoKernel">
-</picture>
-<h1>DoKernel</h1>
-<p>A foundation model for cause and effect in tables.</p>
-</div>
+![DoKernel](https://raw.githubusercontent.com/CausalKernelLabs/.github/HEAD/profile/assets/mark.svg)
 
-DoKernel reads a table of your data and answers questions about an outcome column that you choose. It needs no training on your data: the table itself is the context.
+# DoKernel
+
+A foundation model for cause and effect in tables.
+
+By [Causal Kernel Labs](https://github.com/CausalKernelLabs)
+
+DoKernel reads a table of data and answers questions about an outcome column that you choose. It needs no training on your data, and runs inference in a single forward pass.
 
 This repository holds the inference code. The trained weights are published separately on Hugging Face.
 
 ## What it answers
 
 **What will a change do?**
-"What happens to the breakdown rate if we raise the temperature setting by 5?"
 `intervene()` predicts how the outcome moves when one column is pushed up or down.
 
 **What could have caused a result?**
-"What could cause a 5% drop in breakdowns?"
 `attribute()` pushes every other column in turn and reports how large a push on each one would produce that change.
+
+The two questions are the same in each industry:
+
+
+| Industry      | What will a change do?                                                               | What could have caused a result?                  |
+| ------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| Finance       | "What happens to the default rate if we raise the interest rate by one point?"       | "What caused a 2% rise in the default rate?"      |
+| Biotech       | "What happens to cell viability if we raise the dose by 10 mg?"                      | "What caused a 15% drop in cell viability?"       |
+| Oil and gas   | "What happens to the output of a well if we raise the injection pressure by 50 psi?" | "What caused an 8% fall in the output of a well?" |
+| Manufacturing | "What happens to the breakdown rate if we raise the temperature setting by 5?"       | "What caused a 5% drop in breakdowns?"            |
+| Retail        | "What happens to weekly sales if we lower the price by 2?"                           | "What caused a 10% drop in weekly sales?"         |
+
+
+
+
+## Architecture
+
+![A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.](docs/images/architecture.svg)
+
+DoKernel is a transformer that was trained on synthetic tables only. When you use it, the weights are frozen: the model reads a real table that it did not see in training.
+
+Each cell of the table is one token. The layers pass information between the columns of a row and between the rows of a column. For each row that it is asked about, the model returns a distribution of the outcome under a push on one column, `p(Y | X, do(X += dx))`. [How an intervention runs](#how-an-intervention-runs) shows how that distribution becomes an effect.
 
 ## Install
 
@@ -52,11 +71,13 @@ print(causes)            # one row per column, the likeliest candidates first
 
 To load weights from a folder on disk instead of downloading them, pass the folder: `DoKernel.from_pretrained("path/to/release")`.
 
-To try it without data of your own, run [`examples/quickstart.py`](examples/quickstart.py). It asks the same two questions of a small simulated table, where the true effects are known and printed next to the model's answers:
+To try it without data of your own, run `[examples/quickstart.py](examples/quickstart.py)`. It asks the same two questions of a small simulated table, where the true effects are known and printed next to the model's answers:
 
 ```bash
 python examples/quickstart.py
 ```
+
+
 
 ## The sheet and the `dok` command
 
@@ -67,7 +88,18 @@ dok serve examples/machines.csv     # opens the sheet in your browser
 dok do temperature=75               # the same question from a shell
 ```
 
-Select a column in the sheet and choose **Intervene** to see what setting it does to the outcome, or **Suppress** to leave it out. [docs/app.md](docs/app.md) explains each number.
+The sheet shows your table as it is. To see what a change does, set one column and read the outcome:
+
+![The sheet with the column temperature set to 75.14. A column named expected shows the predicted outcome of each row. The Effect window shows the expected mean of breakdowns, 47.53, its change, +2.56, two curves and a slider.](docs/images/sheet_intervention.png)
+
+1. Select a column by its letter.
+2. Choose **Intervene**.
+3. Move the slider to the value that the column is set to.
+4. Read the effect. The Effect window shows the expected mean of the outcome and its change from the observed mean. The two curves are the outcome's predicted spread, now and under the intervention. The `expected` column shows the predicted outcome of each row.
+
+In the picture, `temperature` in `examples/machines.csv` is set to 75.14, and the model expects the mean of `breakdowns` to move from 44.97 to 47.53. Row 2 shows the influence of each column: what one standard deviation more of it does to the outcome.
+
+**Suppress** leaves a column out of what the model reads. [docs/app.md](docs/app.md) explains each number.
 
 ## Ask in plain language, through any AI model
 
@@ -86,9 +118,11 @@ query, answer, sentence = ask.run(
 
 The schema names five kinds of question. The released model answers `intervention` and `attribution`; for `direction`, `counterfactual` and `forecast` it abstains and says so instead of guessing. See [docs/ask.md](docs/ask.md) for the schema, a worked example and how each answer is computed.
 
-## How a question is asked
+## How an intervention runs
 
-Both functions put the question to the model in the same way:
+![Rows of a table are split into evidence rows, which keep their outcome, and asked rows, whose outcome is hidden. DoKernel reads the evidence and answers the asked rows two times: as they are, and with one column pushed. The difference between the two answers is the effect.](docs/images/intervention.svg)
+
+`intervene()` and `attribute()` put the question to the model in the same way:
 
 1. Up to `max_rows` rows of your table (512 by default) are drawn as the pool.
 2. A share of the pool (`hide`, 20% by default) has its outcome hidden. Those rows are asked; the rest are the evidence the model reads.
@@ -99,19 +133,23 @@ The question is repeated on fresh draws (`repeats`, 3 by default) and the answer
 
 The effect is the model's estimate of the **total effect**: it includes whatever the pushed column moves on its way to the outcome.
 
+The sheet and `dok do` set a column to a value instead of pushing it by an amount. For the model that is the same question: asked rows with similar values are pushed together, by the distance from their mean value to the set value.
+
 ## Reading `attribute()`
 
 `attribute()` returns one row per column:
 
-| Field | Meaning |
-|---|---|
-| `needed_change` | The push on this column, in its own units, that moves the outcome by the requested amount |
-| `needed_change_sd` | The same push in the column's standard deviations |
-| `reachable` | Whether any tried push reaches the requested change |
-| `effect_per_unit` | The outcome's move per unit of the column |
-| `effect_per_sd` | The outcome's move per standard deviation of the column |
-| `largest_move` | The largest move toward the request that any tried push produced |
-| `spread` | How much `effect_per_sd` varies across the repeats |
+
+| Field              | Meaning                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `needed_change`    | The push on this column, in its own units, that moves the outcome by the requested amount |
+| `needed_change_sd` | The same push in the column's standard deviations                                         |
+| `reachable`        | Whether any tried push reaches the requested change                                       |
+| `effect_per_unit`  | The outcome's move per unit of the column                                                 |
+| `effect_per_sd`    | The outcome's move per standard deviation of the column                                   |
+| `largest_move`     | The largest move toward the request that any tried push produced                          |
+| `spread`           | How much `effect_per_sd` varies across the repeats                                        |
+
 
 Columns are ranked by the smallest push needed. A column that reaches the change with a small, ordinary move is a likelier explanation than one that needs an extreme one.
 
@@ -120,6 +158,8 @@ Read the result for what it is:
 - **It finds candidates, not culprits.** It says which columns *can* produce the change according to the model. One table does not show which column actually moved, so it cannot say which one *did*.
 - **Chains share credit.** Effects are total effects. If column A acts on the outcome through column B, both appear, for the same underlying path.
 - **A relative change is a share of the mean.** `change=-0.05` asks for a move of -5% of the outcome's mean. For an outcome whose mean is zero, give the change in the outcome's own units with `relative=False`.
+
+
 
 ## What your table needs
 
@@ -133,7 +173,7 @@ Columns that hold only 0s and 1s can be spread into continuous values before ask
 
 ## How a table is prepared
 
-Before the model sees a table, each column is standardized, clipped, rounded to one decimal place and padded to the model's width. The released weights were trained on tables prepared in exactly this way, so the steps are fixed by a written contract in [`dokernel/preprocessing/contract.py`](dokernel/preprocessing/contract.py) and guarded by tests that fail if the output ever changes. See [CONTRIBUTING.md](CONTRIBUTING.md) before touching that code.
+Before the model sees a table, each column is standardized, clipped, rounded to one decimal place and padded to the model's width. The released weights were trained on tables prepared in exactly this way, so the steps are fixed by a written contract in `[dokernel/preprocessing/contract.py](dokernel/preprocessing/contract.py)` and guarded by tests that fail if the output ever changes. See [CONTRIBUTING.md](CONTRIBUTING.md) before touching that code.
 
 ## Limits
 
@@ -150,14 +190,16 @@ The tests run on small untrained networks and need neither weights nor a network
 
 ## Benchmarks
 
-The folder [`benchmarks/`](benchmarks/README.md) scores the weights on public datasets where the effect of an intervention is known, next to standard baselines. The benchmarks run on this package, so they are also how to show that a change to the code improves the answers.
+The folder `[benchmarks/](benchmarks/README.md)` scores the weights on public datasets where the effect of an intervention is known, next to standard baselines. The benchmarks run on this package, so they are also how to show that a change to the code improves the answers.
 
 ## Licences
 
-| What | Licence |
-|---|---|
-| The code in this repository | [Apache License 2.0](LICENSE) |
-| The trained weights | [CC BY-NC 4.0](WEIGHTS_LICENSE.md): non-commercial use only |
+
+| What                        | Licence                                                     |
+| --------------------------- | ----------------------------------------------------------- |
+| The code in this repository | [Apache License 2.0](LICENSE)                               |
+| The trained weights         | [CC BY-NC 4.0](WEIGHTS_LICENSE.md): non-commercial use only |
+
 
 The two are separate on purpose. You may use and change the code for any purpose. The weights may not be used commercially without a separate agreement.
 
