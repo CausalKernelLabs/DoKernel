@@ -38,6 +38,7 @@ function moved(event: Event, final: boolean): void {
     <header class="bar-s"><i aria-hidden="true"></i><h2>Effect</h2></header>
     <div v-if="!treatment" class="pane">
       <div class="small">Select a column by its letter, then choose <b>Intervene</b> to see what setting it does to {{ outcome?.name ?? 'the outcome' }}.</div>
+      <div class="small">Or drag over the rows where {{ outcome?.name ?? 'the outcome' }} changed, then choose <b>Explain shift</b> to see which columns moved it.</div>
     </div>
     <div v-else class="pane" :class="{ 'is-stale': state.stale || (state.working > 0 && !answer) }">
       <div>

@@ -36,6 +36,24 @@ export function range(column: Pick<Column, 'letter'>): string {
   return `${column.letter}:${column.letter}`;
 }
 
+export const FIRST_ROW = 3; // the sheet number of the first data row: row 1 holds the names, row 2 the influence
+
+/** A range of data rows by its sheet numbers: 4:9. */
+export function rowsText(rows: [number, number]): string {
+  return `${rows[0] + FIRST_ROW}:${rows[1] + FIRST_ROW}`;
+}
+
+/** The cells of one column in a range of data rows, as a formula writes them: D4:D9. */
+export function cellsText(column: Pick<Column, 'letter'>, rows: [number, number]): string {
+  return `${column.letter}${rows[0] + FIRST_ROW}:${column.letter}${rows[1] + FIRST_ROW}`;
+}
+
+/** A share as a whole percent: 61%, −32%. */
+export function percent(share: number): string {
+  const rounded = Math.round(share * 100);
+  return `${rounded < 0 ? MINUS : ''}${Math.abs(rounded)}%`;
+}
+
 export function doExpr(column: Column, value: number): string {
   return `DO(${range(column)}, ${fixed(column, value)})`;
 }

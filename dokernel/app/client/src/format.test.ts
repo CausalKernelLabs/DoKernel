@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Column } from './api';
-import { MINUS, areaPath, axisLimit, cellText, direction, formula, places, range, signed, startValue } from './format';
+import { FIRST_ROW, MINUS, areaPath, axisLimit, cellText, cellsText, direction, formula, percent, places, range, rowsText, signed, startValue } from './format';
 
 const heat: Column = { letter: 'B', name: 'heat', kind: 'cause', suppressed: false, decimals: 0, min: 165, max: 195, step: 1, mean: 178.4, sd: 6.2 };
 const load: Column = { letter: 'C', name: 'load', kind: 'cause', suppressed: true, decimals: 1, min: 8, max: 16, step: 0.5, mean: 12, sd: 1.5 };
@@ -34,6 +34,15 @@ describe('formulas', () => {
     expect(formula({ ...state, selected: rate }, true)).toBe('=EFFECT(I:I, DO(B:B, 186))');
     expect(formula({ outcome: rate, treatment: null, value: null, selected: heat })).toBe('=INFLUENCE(B:B, I:I)');
     expect(formula({ outcome: null, treatment: null, value: null, selected: null })).toBe('');
+  });
+});
+
+describe('a range of rows', () => {
+  it('is named by its numbers in the sheet', () => {
+    expect([rowsText([1, 6]), cellsText(rate, [1, 6]), FIRST_ROW]).toEqual(['4:9', 'I4:I9', 3]);
+  });
+  it('gives each part of a change as a whole percent', () => {
+    expect([percent(0.614), percent(-0.32), percent(-0.001)]).toEqual(['61%', MINUS + '32%', '0%']);
   });
 });
 

@@ -132,6 +132,8 @@ def handler(session: Session, web: Path = WEB):
                     return session.open(str(fields.get("path", "")), fields.get("outcome") or None)
                 if address.path == "/api/do":
                     return session.do(str(fields.get("column", "")), fields.get("value"), quick=bool(fields.get("quick")), rows=fields.get("rows") or None)
+                if address.path == "/api/explain":
+                    return session.explain(fields.get("first"), fields.get("last"))
                 if address.path == "/api/rows-under":
                     return session.rows_under(str(fields.get("column", "")), fields.get("value"), fields.get("rows") or [])
                 if address.path in ("/api/suppress", "/api/restore"):

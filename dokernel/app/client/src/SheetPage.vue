@@ -4,6 +4,7 @@ import { api } from './api';
 import EffectWindow from './components/EffectWindow.vue';
 import MenuBar from './components/MenuBar.vue';
 import SheetWindow from './components/SheetWindow.vue';
+import ShiftWindow from './components/ShiftWindow.vue';
 import { createStore } from './store';
 
 const store = createStore(api);
@@ -27,7 +28,8 @@ onMounted(() => void store.load());
     <div class="stage">
       <SheetWindow :store="store" />
       <div class="side">
-        <EffectWindow :store="store" />
+        <ShiftWindow v-if="state.explaining && state.range" :store="store" />
+        <EffectWindow v-else :store="store" />
       </div>
     </div>
   </div>

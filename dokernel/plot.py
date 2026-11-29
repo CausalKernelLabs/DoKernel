@@ -25,6 +25,8 @@ FAMILIES = {"ui": ("Inter", "inter"), "mono": ("JetBrains Mono", "jetbrains-mono
 FALLBACK = {"ui": "sans-serif", "mono": "monospace", "title": "sans-serif"}
 BUNDLE = Path(__file__).resolve().parent / "app" / "web" / "bundle"  # the fonts the pages ship with
 BRAND = Path(__file__).resolve().parent / "app" / "web" / "assets" / "brand"  # the logo the pages ship with
+BOX, PAD, GAP = 0.3, 0.13, 0.5  # inches, in a graph: the height of a column's box, the room beside its name, and the height of a row
+DASH, BEND, RISE = (0, (4, 2.6)), 0.3, 0.3  # an arrow the graph does not have: its dashes, its bend as a share of its length, and the most it rises, in inches
 LOGO, MARK = "dokernel.svg", "mark.svg"  # the mark with the name, and the mark alone for a chart whose title leaves no room
 LOGO_HEIGHT, LOGO_GAP = 21 * PX, 14 * PX  # the logo in the head of a card, and the least room between it and the title
 MINUS = "−"
@@ -214,8 +216,9 @@ def _figure(rows: int, row: float, legend: bool):
     return pyplot.subplots(figsize=(7, row * rows + 2 * EDGE + HEAD + (KEY if legend else 0) + 0.62))
 
 
-def _card(figure, axes, title: str, legend: bool, logo: bool) -> None:
-    """The window of the design system around a chart: paper, an ink outline, a hard shadow, the title and the logo in its head."""
+def _card(figure, axes, title: str, legend: bool, logo: bool, key: float = 1.0) -> None:
+    """The window of the design system around a chart: paper, an ink outline, a hard shadow, the title and the logo in its head.
+    `key` is the length of a mark in the legend, in letters: 1 for the square of a bar, more for a line."""
     from matplotlib.patches import FancyBboxPatch
 
     width, height = figure.get_size_inches()
@@ -224,7 +227,7 @@ def _card(figure, axes, title: str, legend: bool, logo: bool) -> None:
     head = figure.text(left, top, title, ha="left", va="top", family=fonts()["title"], size=12.5, weight=700, color=INK)
     if legend:
         figure.legend(*axes.get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(left, 1 - (EDGE + HEAD - 0.06) / height),
-                      ncols=2, borderpad=0, borderaxespad=0, handlelength=1.0, handleheight=1.0, handletextpad=0.5, columnspacing=1.5)
+                      ncols=3, borderpad=0, borderaxespad=0, handlelength=key, handleheight=1.0, handletextpad=0.5, columnspacing=1.5)
     figure.patch.set_visible(False)
     shape = f"round,pad=0,rounding_size={RADIUS}"
     for lift, fill, order in ((0.0, INK, -3), (DROP, PAPER, -2)):
@@ -261,16 +264,24 @@ def effects(table: pd.DataFrame, *, title: str | None = None, label: str | None 
     return axes
 
 
-def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None = None, logo: bool = True):
-    """One or two columns as bars, a pair per row: the first in the colour of a measurement, the second in that of an answer of the model. Returns the axes.
+def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None = None, logo: bool = True, neutral: str = "correlation"):
+    """Up to three columns as bars, a group per row. Returns the axes.
+
+    The colour says what a column is. The column called `model` or `predicted` (if there is none, the last one) is drawn
+    in the colour of the model's answers. The column named by `neutral`, by default one called `correlation`, is drawn in
+    grey: it is for what the raw table alone would suggest. Any other column is drawn in the colour of a measurement.
     `logo=False` leaves the DoKernel logo off the chart."""
-    if not 1 <= len(table.columns) <= 2:
-        raise ValueError("compare() draws one or two columns: what was measured, then what the model computed")
-    styles = [(OBSERVED, OBSERVED_FILL), (COMPUTED, tint(COMPUTED, COMPUTED_FILL))]
+    names = list(table.columns)
+    others = [name for name in names if name != neutral]
+    if not names or len(others) > 2 or len(names) > 3:
+        raise ValueError(f"compare() draws a measurement, the model's answer and, in grey, a column called {neutral!r}: three columns at most")
+    model = next((name for name in others if str(name).lower() in ("model", "predicted")), others[-1] if len(others) == 2 else None)
+    kinds = {neutral: (DIM, GRID), model: (COMPUTED, tint(COMPUTED, COMPUTED_FILL))}
+    styles = [kinds.get(name, (OBSERVED, OBSERVED_FILL)) for name in names]
     thickness = 0.76 / len(table.columns)
     with _themed():
-        figure, axes = _figure(len(table), 0.56, legend=True)
-        for k, (name, (line, fill)) in enumerate(zip(table.columns, styles)):
+        figure, axes = _figure(len(table), 0.56 if len(names) < 3 else 0.74, legend=True)
+        for k, (name, (line, fill)) in enumerate(zip(names, styles)):
             places = [row + (k - (len(table.columns) - 1) / 2) * thickness for row in range(len(table))]
             axes.barh(places, table[name].astype(float), height=thickness * 0.86, facecolor=fill, edgecolor=line, linewidth=1.3, label=str(name))
         axes.set_yticks(range(len(table)), [str(name) for name in table.index])
@@ -283,4 +294,93 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
         if label:
             axes.set_xlabel(label)
         _card(figure, axes, title or "Measured and computed", legend=True, logo=logo)
+    return axes
+
+
+def _pairs(arrows) -> list[tuple]:
+    if isinstance(arrows, pd.DataFrame):
+        return [(cause, effect) for cause in arrows.index for effect in arrows.columns if arrows.loc[cause, effect]]
+    return [(cause, effect) for cause, effect in arrows]
+
+
+def layers(arrows) -> list[list]:
+    """The columns of a causal graph from left to right, as layers: a column sits one layer after the last of its causes.
+    Inside a layer the columns are ordered to keep the arrows from crossing more than they must.
+
+    `arrows` is a list of (cause, effect) pairs, or a square table in which a row is a cause of every column where it
+    holds something other than zero."""
+    pairs = _pairs(arrows)
+    names = list(dict.fromkeys(name for pair in pairs for name in pair))
+    if not names:
+        raise ValueError("a graph needs at least one arrow")
+    causes = {name: [cause for cause, effect in pairs if effect == name] for name in names}
+    effects = {name: [effect for cause, effect in pairs if cause == name] for name in names}
+    depth: dict = {}
+    while len(depth) < len(names):
+        ready = [name for name in names if name not in depth and all(cause in depth for cause in causes[name])]
+        if not ready:
+            raise ValueError("a causal graph cannot run in a circle: " + ", ".join(str(name) for name in names if name not in depth))
+        depth.update({name: 1 + max((depth[cause] for cause in causes[name]), default=-1) for name in ready})
+    order = [[name for name in names if depth[name] == level] for level in range(1 + max(depth.values()))]
+    sweeps = [(level, causes) for level in range(1, len(order))] + [(level, effects) for level in range(len(order) - 2, -1, -1)]
+    for level, ties in sweeps * 2:
+        place = {name: (k + 0.5) / len(layer) for layer in order for k, name in enumerate(layer)}
+        order[level].sort(key=lambda name: sum(place[other] for other in ties[name]) / len(ties[name]) if ties[name] else place[name])
+    return order
+
+
+def graph(arrows, *, title: str | None = None, outcome=None, marked=(), mark: str | None = None, logo: bool = True):
+    """A causal graph: a box for each column and an arrow from each cause to its effect, causes at the left. Returns the axes.
+
+    `arrows` is a list of (cause, effect) pairs, or a square table in which a row is a cause of every column where it
+    holds something other than zero. The graph is yours to give: it is what is known about the table, not something the
+    model works out. `outcome` names a column to fill in the colour of a measurement.
+
+    `marked` is a list of arrows to draw in the colour of the model's answers, and `mark` says in the legend what they
+    stand for. A marked arrow that is in the graph is drawn solid. One that is not is drawn dashed and bent, so an arrow
+    the model reads the wrong way round can sit beside the true one. `logo=False` leaves the DoKernel logo off the chart."""
+    from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+
+    known, extra = _pairs(arrows), list(dict.fromkeys(_pairs(marked)))
+    columns = layers(known)
+    names = [name for layer in columns for name in layer]
+    unknown = [name for pair in extra for name in pair if name not in names]
+    if unknown:
+        raise ValueError("a marked arrow joins columns of the graph, and these are not in it: " + ", ".join(str(name) for name in dict.fromkeys(unknown)))
+    if any(cause == effect for cause, effect in extra):
+        raise ValueError("a marked arrow joins two columns, not a column and itself")
+    legend = bool(mark and extra)
+    with _themed():
+        figure, axes = _figure(max(len(layer) for layer in columns), GAP, legend=legend)
+        axes.axis("off")
+        if legend:
+            axes.plot([], [], color=COMPUTED, linewidth=1.8, linestyle="-" if any(pair in known for pair in extra) else (0, (2.4, 1.6)), label=mark)
+        _card(figure, axes, title or "What causes what", legend=legend, logo=logo, key=2.4)
+        wide, tall = figure.get_size_inches() * axes.get_position().size
+        axes.set_xlim(0, wide)
+        axes.set_ylim(0, tall)
+        words = {name: axes.text(0, 0, str(name), ha="center", va="center", size=10, color=INK, zorder=3) for name in names}
+        width = {name: words[name].get_window_extent().width / figure.dpi + 2 * PAD for name in names}
+        first, last = max(width[name] for name in columns[0]) / 2 + LINE, wide - max(width[name] for name in columns[-1]) / 2 - LINE
+        boxes = {}
+        for level, layer in enumerate(columns):
+            for k, name in enumerate(layer):
+                x, y = first + (last - first) * level / (len(columns) - 1), tall * (1 - (k + 0.5) / len(layer))
+                words[name].set_position((x, y))
+                line, fill = (OBSERVED, OBSERVED_FILL) if name == outcome else (INK, PAPER)
+                boxes[name] = axes.add_patch(FancyBboxPatch(
+                    (x - width[name] / 2, y - BOX / 2), width[name], BOX, boxstyle=f"round,pad=0,rounding_size={BOX / 3}",
+                    facecolor=fill, edgecolor=line, linewidth=1.3, zorder=2, clip_on=False,
+                ))
+        for cause, effect in list(dict.fromkeys(known)) + [pair for pair in extra if pair not in known]:
+            found, lacking = (cause, effect) in extra, (cause, effect) not in known
+            (x, y), (far, high) = words[cause].get_position(), words[effect].get_position()
+            outward = (1 if (y + high) / 2 >= tall / 2 else -1) * (1 if far < x else -1)  # bend towards the nearer edge of the card, away from the other arrows
+            bend = outward * min(BEND, 2 * RISE / ((far - x) ** 2 + (high - y) ** 2) ** 0.5) if lacking else 0
+            axes.add_patch(FancyArrowPatch(
+                (x, y), (far, high), patchA=boxes[cause], patchB=boxes[effect], shrinkA=0, shrinkB=2,
+                arrowstyle="-|>,head_length=0.55,head_width=0.24", mutation_scale=10, connectionstyle=f"arc3,rad={bend}",
+                color=COMPUTED if found else INK, linewidth=1.8 if found else 1.0, linestyle=DASH if lacking else "-",
+                zorder=1.5 if found else 1, clip_on=False,
+            ))
     return axes

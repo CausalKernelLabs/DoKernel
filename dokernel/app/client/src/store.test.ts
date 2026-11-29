@@ -40,6 +40,7 @@ function world() {
         });
       }),
     perRow: async (_column, _value, rows) => (calls.push(`perRow ${rows.join(',')}`), { per_row: Object.fromEntries(rows.map((r) => [String(r), { before: 1, after: 2 }])) }),
+    explain: async (first, last) => (calls.push(`explain ${first}:${last}`), { first, last, outcome: 'breakdowns', rows: last - first + 1, baseline_rows: 2, baseline: 60, observed: 61, change: 1, rest: 0.2, columns: [] }),
     suppress: async (column) => (calls.push(`suppress ${column}`), current.suppressed.push(column), (current.columns.find((c) => c.name === column)!.suppressed = true)),
     restore: async (column) => void calls.push(`restore ${column}`),
     reset: async () => described(),
@@ -156,6 +157,74 @@ describe('the sheet store', () => {
     await toggled;
     expect(store.column('load')?.suppressed).toBe(true);
     expect(asked[0].value).toBe(65);
+  });
+
+  it('explains the change in a range of rows, and follows the range', async () => {
+    const { api, calls } = world();
+    const store = createStore(api);
+    await store.load();
+    store.pick(2, 1);
+    expect(store.state.range).toEqual([1, 2]);
+    expect(store.state.onRows).toBe(true);
+    await store.settle();
+    expect(calls).toEqual([]);
+    await store.toggleExplain();
+    expect(calls).toEqual(['explain 1:2']);
+    expect([store.state.explaining, store.state.shift?.first]).toEqual([true, 1]);
+    store.pick(0, 9);
+    expect(store.state.range).toEqual([0, 2]);
+    await store.settle();
+    await store.settle();
+    expect(calls).toEqual(['explain 1:2', 'explain 0:2']);
+    store.select('load');
+    expect(store.state.onRows).toBe(false);
+    await store.toggleSuppress();
+    expect(calls).toEqual(['explain 1:2', 'explain 0:2', 'suppress load', 'explain 0:2']);
+    await store.toggleExplain();
+    expect([store.state.explaining, store.state.shift, store.state.range]).toEqual([false, null, [0, 2]]);
+    store.release();
+    expect(store.state.range).toBeNull();
+  });
+
+  it('drops a late answer about rows that are no longer the range', async () => {
+    const { api } = world();
+    const answers: (() => void)[] = [];
+    api.explain = (first, last) => new Promise((resolve) => answers.push(() => resolve({ first, last, outcome: 'breakdowns' })));
+    const store = createStore(api);
+    await store.load();
+    store.pick(0, 0);
+    const one = store.toggleExplain();
+    store.pick(1, 2);
+    const two = store.settle();
+    answers[1]();
+    await two;
+    answers[0]();
+    await one;
+    expect([store.state.shift?.first, store.state.shift?.last]).toEqual([1, 2]);
+  });
+
+  it('takes the mark off when the question cannot be asked', async () => {
+    const { api } = world();
+    api.explain = async () => { throw new Error('the server is older than this page'); };
+    const store = createStore(api);
+    await store.load();
+    store.pick(0, 1);
+    await store.toggleExplain();
+    expect([store.state.explaining, store.state.shift, store.state.range, store.state.error]).toEqual([false, null, [0, 1], 'the server is older than this page']);
+  });
+
+  it('goes back to the intervention when a column is set', async () => {
+    const { api, asked } = world();
+    const store = createStore(api);
+    await store.load();
+    store.pick(0, 1);
+    await store.toggleExplain();
+    store.select('heat');
+    const done = store.intervene();
+    await settle();
+    asked[0].answer();
+    await done;
+    expect([store.state.explaining, store.state.shift, store.state.described?.treatment]).toEqual([false, null, 'heat']);
   });
 
   it('keeps the reason when the server refuses', async () => {

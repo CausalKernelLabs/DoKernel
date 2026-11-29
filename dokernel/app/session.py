@@ -15,6 +15,7 @@ STATE = "session.json"
 CACHE = "influence.json"
 FILES = "files"
 CURVE_POINTS = 80  # points of each curve sent to the page
+BASELINE_ROWS = 10  # explain(): as MIN_ROWS in dokernel.api, the fewest baseline rows the model can be asked on
 TAIL = 0.002  # the share of the two distributions cut from each end of the curves
 
 
@@ -382,6 +383,93 @@ class Session:
             "columns_read": [c for c in columns if c != outcome],
             "curves": None if setting.grid is None else curves(setting.grid, setting.before, setting.after),
             "per_row": per_row,
+        }
+
+    def explain(self, first, last) -> dict:
+        """Why is the outcome different in the rows `first` to `last`? All other rows are the baseline.
+
+        The rows are positions in the table, from 0. Each column's own change between the baseline rows and
+        the range is pushed on the baseline rows, one column at a time; what the model says that does to the
+        outcome is the column's part of the change. This is the arithmetic of `ask.run.against_baseline`.
+        """
+        with self.lock:
+            total = len(self.frame)
+            try:
+                first, last = sorted((int(first), int(last)))
+            except (TypeError, ValueError):
+                raise Refused("a range of rows needs its first and its last row") from None
+            if last < 0 or first >= total:
+                raise Refused(f"the table has no rows {first} to {last}")
+            first, last = max(first, 0), min(last, total - 1)
+            answer = {"first": first, "last": last, "outcome": self.state["outcome"]}
+            try:
+                answer.update(self._explain(first, last))
+            except Abstain as why:
+                answer["abstain"] = str(why)
+            return answer
+
+    def _explain(self, first: int, last: int) -> dict:
+        frame, outcome = self.frame, self.state["outcome"]
+        kept, columns, left_out = self.readable()
+        inside = (kept.index >= first) & (kept.index <= last)
+        window, baseline = kept[inside], kept[~inside]
+        if window.empty:
+            raise Abstain("no row of the range has a value in every column the model reads")
+        if len(baseline) < BASELINE_ROWS:
+            raise Abstain(f"the range leaves {len(baseline)} rows as the baseline, and at least {BASELINE_ROWS} are needed")
+        level, observed = float(baseline[outcome].mean()), float(window[outcome].mean())
+        change = observed - level
+        spread = float(baseline[outcome].std(ddof=1))
+        if abs(change) <= 1e-9 * max(1.0, abs(level)):
+            raise Abstain(f"the mean of {outcome} is the same in the range and in the other rows, so there is no change to explain")
+        if not spread > 0:
+            raise Abstain(f"{outcome} never changes in the baseline rows")
+
+        parts: dict[str, dict] = {}
+        moved: dict[str, float] = {}
+        for name in columns:
+            if name == outcome:
+                continue
+            move = float(window[name].mean()) - float(baseline[name].mean())
+            if move != 0 and not float(baseline[name].std(ddof=1)) > 0:
+                parts[name] = {"state": "abstain", "move": move, "reason": "the column never changes in the baseline rows"}
+                continue
+            parts[name] = {"state": "ok", "move": move, "effect": 0.0, "spread": 0.0, "share": 0.0, "clipped": False}
+            if move != 0:
+                moved[name] = move
+        rows_read = len(baseline)
+        if moved:
+            try:
+                table = self.model.effects(baseline, outcome=outcome, changes=moved, columns=columns, clip=True, seed=self.seed)
+            except ValueError as error:
+                raise Abstain(str(error)) from error
+            rows_read = int(table.attrs["rows"])
+            for row in table.itertuples(index=False):
+                parts[row.column].update(effect=float(row.effect), spread=float(row.spread), share=float(row.effect) / change, clipped=bool(row.clipped))
+        for name in frame.columns:
+            if name == outcome or name in parts:
+                continue
+            if not self.numeric(name):
+                parts[name] = {"state": "abstain", "reason": "a text column: the model reads numbers"}
+            elif name in self.state["suppressed"]:
+                parts[name] = {"state": "off"}
+            else:
+                parts[name] = {"state": "abstain", "reason": f"the model reads at most {self.model.max_features} columns"}
+
+        explained = sum(part.get("effect", 0.0) for part in parts.values())
+        return {
+            "rows": len(window),
+            "baseline_rows": len(baseline),
+            "rows_read": rows_read,
+            "left_out": left_out,
+            "baseline": level,
+            "observed": observed,
+            "change": change,
+            "relative": change / level if level else None,
+            "noise": spread * math.sqrt(1 / len(window) + 1 / len(baseline)),  # what the difference of the two means is by chance
+            "explained": explained,
+            "rest": change - explained,
+            "columns": [{"name": str(c), "letter": self.letter_of(c), **parts[c]} for c in frame.columns if c != outcome],
         }
 
 

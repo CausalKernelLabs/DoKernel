@@ -76,6 +76,38 @@ export interface Answer {
   per_row?: PerRow | null;
 }
 
+/** One column's part in a change of the outcome between the baseline rows and a range of rows. */
+export interface Part {
+  name: string;
+  letter: string;
+  state: 'ok' | 'off' | 'abstain';
+  move?: number; // the column's own change: its mean in the range minus its mean in the baseline rows
+  effect?: number; // what the model says that change does to the outcome
+  spread?: number;
+  share?: number; // effect as a share of the change of the outcome
+  clipped?: boolean; // the change was larger than the model reads
+  reason?: string;
+}
+
+export interface Explained {
+  first: number;
+  last: number;
+  outcome: string;
+  abstain?: string;
+  rows?: number;
+  baseline_rows?: number;
+  rows_read?: number;
+  left_out?: number;
+  baseline?: number; // the mean of the outcome in the baseline rows
+  observed?: number; // and in the range
+  change?: number;
+  relative?: number | null;
+  noise?: number; // how far the two means differ by chance
+  explained?: number;
+  rest?: number;
+  columns?: Part[];
+}
+
 export interface Span {
   text: string;
   style: string;
@@ -116,6 +148,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError('The DoKernel server is not answering. Is dok serve still running?');
   }
   const payload = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
+  // A page that was built after the server started asks for an address the server does not have yet.
+  if (response.status === 404 && path.startsWith('/api/')) throw new ApiError('The running dok serve is older than this page. Stop it with Ctrl+C and start it again.');
   if (!response.ok) throw new ApiError(payload.error || `The server answered ${response.status}.`);
   return payload as T;
 }
@@ -129,6 +163,7 @@ export interface Api {
   influence(): Promise<Influence>;
   set(column: string, value: number, options?: { quick?: boolean; rows?: number[] }): Promise<Answer>;
   perRow(column: string, value: number, rows: number[]): Promise<{ per_row: PerRow }>;
+  explain(first: number, last: number): Promise<Explained>;
   suppress(column: string): Promise<unknown>;
   restore(column: string): Promise<unknown>;
   reset(): Promise<Described>;
@@ -142,6 +177,7 @@ export const api: Api = {
   influence: () => call('/api/influence'),
   set: (column, value, options = {}) => post('/api/do', { column, value, quick: !!options.quick, rows: options.rows ?? [] }),
   perRow: (column, value, rows) => post('/api/rows-under', { column, value, rows }),
+  explain: (first, last) => post('/api/explain', { first, last }),
   suppress: (column) => post('/api/suppress', { column }),
   restore: (column) => post('/api/restore', { column }),
   reset: () => post('/api/reset', {}),
