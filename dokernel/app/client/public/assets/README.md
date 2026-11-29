@@ -6,7 +6,7 @@ All drawings that the UI uses. Open `app/kit.html` in a browser to see each one,
 
 | Folder | What | Made from |
 | --- | --- | --- |
-| `brand/` | The mark, the name next to the mark, the tab icon and the phone icon | Copies of `Desktop/Tempric/dokernel/dokernel_brand` (2026-11-28). Do not change them here |
+| `brand/` | The mark, the name next to the mark, the tab icon and the phone icon | Copies of the DoKernel brand files (2026-11-28). Do not change them here |
 | `icons/` | 34 line icons, one file each | Source |
 | `windows/` | 6 colour icons: one for each kind of window, and one for a data file | Source |
 | `patterns/` | The three patterns of the look as files | Source. The pages use the CSS form in `tokens.json` |
