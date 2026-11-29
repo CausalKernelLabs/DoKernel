@@ -238,7 +238,9 @@ class ChartTests(unittest.TestCase):
                 wide, high = figure.get_size_inches() * figure.dpi
                 edge = plot.EDGE * figure.dpi
                 self.assertAlmostEqual(drawn.x1, wide - edge, delta=2.5)
-                self.assertAlmostEqual(drawn.height, plot.LOGO_HEIGHT * figure.dpi, delta=2.5)
+                shapes, box = plot.brand(plot.LOGO)
+                inked = Bbox.union([shape.get_extents() for shape, _ in shapes])
+                self.assertAlmostEqual(drawn.height, plot.LOGO_HEIGHT * figure.dpi * inked.height / box[3], delta=1.5)
                 self.assertAlmostEqual((drawn.y0 + drawn.y1) / 2, (title.y0 + title.y1) / 2, delta=4)
                 self.assertGreater(drawn.x0, title.x1 + plot.LOGO_GAP * figure.dpi - 1)
                 self.assertLess(drawn.y1, high - edge + 4)
