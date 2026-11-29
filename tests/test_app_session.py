@@ -202,3 +202,71 @@ class DoTests(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExplainTests(Case):
+    def shifted(self):
+        frame = plant()
+        frame.loc[100:, "heat"] += 8.0
+        frame.loc[100:, "load"] += 30.0
+        frame.loc[100:, "breakdowns"] += 2.5
+        made = session(self.folder, opened=False)
+        made.open(write(self.folder, frame))
+        return made, frame
+
+    def test_each_column_gets_its_part_of_the_change(self):
+        made, frame = self.shifted()
+        answer = made.explain(100, 119)
+        self.assertNotIn("abstain", answer)
+        before, after = frame.iloc[:100], frame.iloc[100:]
+        self.assertEqual((answer["first"], answer["last"], answer["rows"], answer["baseline_rows"]), (100, 119, 20, 100))
+        self.assertAlmostEqual(answer["baseline"], float(before["breakdowns"].mean()))
+        self.assertAlmostEqual(answer["observed"], float(after["breakdowns"].mean()))
+        self.assertAlmostEqual(answer["change"], answer["observed"] - answer["baseline"])
+        self.assertAlmostEqual(answer["relative"], answer["change"] / answer["baseline"])
+        self.assertGreater(answer["noise"], 0)
+        parts = {part["name"]: part for part in answer["columns"]}
+        self.assertEqual(list(parts), ["machine", "heat", "load", "age", "site"])
+        self.assertEqual([parts[name]["state"] for name in parts], ["abstain", "ok", "ok", "ok", "abstain"])
+        scale = float(before["breakdowns"].std())
+        for name in ("heat", "load"):
+            move = float(after[name].mean() - before[name].mean())
+            known = WEIGHTS[name] * move / float(before[name].std()) * scale
+            self.assertAlmostEqual(parts[name]["move"], move)
+            self.assertAlmostEqual(parts[name]["effect"], known, delta=0.15 * abs(known))
+            self.assertAlmostEqual(parts[name]["share"], parts[name]["effect"] / answer["change"])
+        self.assertGreater(parts["heat"]["effect"], 0)
+        self.assertLess(parts["load"]["effect"], 0)
+        self.assertAlmostEqual(answer["explained"], sum(parts[name]["effect"] for name in ("heat", "load", "age")))
+        self.assertAlmostEqual(answer["rest"], answer["change"] - answer["explained"])
+        self.assertEqual(made.explain(119, 100)["first"], 100)
+        json.dumps(answer)
+
+    def test_a_suppressed_column_is_not_probed(self):
+        made, _ = self.shifted()
+        made.suppress("load")
+        parts = {part["name"]: part for part in made.explain(100, 119)["columns"]}
+        self.assertEqual(parts["load"], {"name": "load", "letter": "C", "state": "off"})
+        self.assertEqual(parts["heat"]["state"], "ok")
+
+    def test_what_cannot_be_explained_abstains_with_the_reason(self):
+        made, frame = self.shifted()
+        self.assertIn("at least 10 are needed", made.explain(5, 119)["abstain"])
+        frame.loc[100:, "breakdowns"] -= float(frame.loc[100:, "breakdowns"].mean() - frame.loc[:99, "breakdowns"].mean())
+        made.open(write(self.folder, frame))
+        self.assertIn("no change to explain", made.explain(100, 119)["abstain"])
+        frame.loc[:99, "breakdowns"] = 50.0
+        made.open(write(self.folder, frame))
+        self.assertIn("never changes in the baseline rows", made.explain(100, 119)["abstain"])
+        frame = plant()
+        frame.loc[:99, "age"] = 3.0
+        made.open(write(self.folder, frame))
+        age = next(part for part in made.explain(100, 119)["columns"] if part["name"] == "age")
+        self.assertEqual((age["state"], age["reason"]), ("abstain", "the column never changes in the baseline rows"))
+
+    def test_a_range_that_is_not_in_the_table_is_refused(self):
+        made, _ = self.shifted()
+        for first, last in (("a", 3), (None, None), (400, 500)):
+            with self.assertRaises(Refused):
+                made.explain(first, last)
+        self.assertEqual(made.explain(110, 5000)["last"], 119)

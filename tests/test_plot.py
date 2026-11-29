@@ -16,6 +16,7 @@ matplotlib.use("Agg")
 import pandas as pd
 from matplotlib import pyplot
 from matplotlib.colors import to_hex, to_rgb
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 from matplotlib.path import Path as Outline
 from matplotlib.transforms import Bbox
 
@@ -217,9 +218,128 @@ class ChartTests(unittest.TestCase):
         self.assertTrue(any(label.startswith(plot.MINUS) for label in labels))
         self.assertFalse(any("-" in label for label in labels))
 
-    def test_compare_refuses_a_third_column(self):
-        with self.assertRaisesRegex(ValueError, "one or two columns"):
+    def test_compare_draws_correlation_in_grey_beside_the_model_and_the_truth(self):
+        table = pd.DataFrame({"correlation": [3.0, 1.0], "model": [2.0, 1.5], "truth": [1.0, 2.0]}, index=["a", "b"])
+        axes = plot.compare(table)
+        self.assertEqual([bar.get_width() for bar in axes.patches], [3.0, 1.0, 2.0, 1.5, 1.0, 2.0])
+        self.assertEqual(edges(axes), [plot.DIM] * 2 + [plot.COMPUTED] * 2 + [plot.OBSERVED] * 2)
+        self.assertEqual(faces(axes)[:2], [plot.GRID] * 2)
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["correlation", "model", "truth"])
+
+    def test_compare_finds_the_model_by_its_name_wherever_it_stands(self):
+        axes = plot.compare(pd.DataFrame({"predicted": [2.0], "measured": [1.0]}, index=["a"]))
+        self.assertEqual(edges(axes), [plot.COMPUTED, plot.OBSERVED])
+        axes = plot.compare(pd.DataFrame({"correlation": [3.0], "model": [2.0]}, index=["a"]))
+        self.assertEqual(edges(axes), [plot.DIM, plot.COMPUTED])
+
+    def test_compare_takes_another_name_for_the_grey_column(self):
+        axes = plot.compare(pd.DataFrame({"plain": [3.0], "model": [2.0], "trial": [1.0]}, index=["a"]), neutral="plain")
+        self.assertEqual(edges(axes), [plot.DIM, plot.COMPUTED, plot.OBSERVED])
+
+    def test_three_bars_get_a_taller_row(self):
+        two = plot.compare(pd.DataFrame({"model": [2.0], "truth": [1.0]}, index=["a"])).figure.get_size_inches()[1]
+        three = plot.compare(pd.DataFrame({"correlation": [3.0], "model": [2.0], "truth": [1.0]}, index=["a"])).figure.get_size_inches()[1]
+        self.assertGreater(three, two)
+
+    def test_compare_refuses_more_than_it_can_colour(self):
+        with self.assertRaisesRegex(ValueError, "three columns at most"):
             plot.compare(pd.DataFrame({"a": [1.0], "b": [2.0], "c": [3.0]}))
+        with self.assertRaisesRegex(ValueError, "three columns at most"):
+            plot.compare(pd.DataFrame({"correlation": [1.0], "a": [1.0], "b": [2.0], "c": [3.0]}))
+
+    RIVER = [("Henthorn", "New Jumbles Rock"), ("Hodder Place", "New Jumbles Rock"), ("New Jumbles Rock", "Samlesbury")]
+
+    def boxes(self, axes) -> list:
+        return [patch for patch in axes.patches if isinstance(patch, FancyBboxPatch)]
+
+    def arrows(self, axes) -> list:
+        return [patch for patch in axes.patches if isinstance(patch, FancyArrowPatch)]
+
+    def test_layers_put_a_column_one_step_after_the_last_of_its_causes(self):
+        self.assertEqual(plot.layers([("a", "c"), ("b", "c"), ("c", "d"), ("a", "d")]), [["a", "b"], ["c"], ["d"]])
+
+    def test_layers_order_a_layer_by_where_its_causes_stand(self):
+        self.assertEqual(plot.layers([("a", "x"), ("b", "y"), ("a", "z")]), [["a", "b"], ["x", "z", "y"]])
+
+    def test_layers_read_a_square_table_from_row_to_column(self):
+        table = pd.DataFrame([[0, 1, 1], [0, 0, 1], [0, 0, 0]], index=list("abc"), columns=list("abc"))
+        self.assertEqual(plot.layers(table), [["a"], ["b"], ["c"]])
+
+    def test_a_graph_that_runs_in_a_circle_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "circle: a, b"):
+            plot.layers([("a", "b"), ("b", "a")])
+        with self.assertRaisesRegex(ValueError, "at least one arrow"):
+            plot.layers([])
+
+    def test_graph_draws_a_box_per_column_and_an_arrow_per_cause(self):
+        axes = plot.graph(self.RIVER, title="The river")
+        self.assertEqual(len(self.boxes(axes)), 4)
+        self.assertEqual(len(self.arrows(axes)), 3)
+        self.assertEqual([word.get_text() for word in axes.texts], ["Henthorn", "Hodder Place", "New Jumbles Rock", "Samlesbury"])
+        self.assertEqual({to_hex(arrow.get_edgecolor()).upper() for arrow in self.arrows(axes)}, {plot.INK})
+        self.assertIn("The river", [text.get_text() for text in axes.figure.texts])
+        self.assertEqual(axes.figure.legends, [])
+
+    def test_graph_puts_causes_at_the_left_and_keeps_every_box_on_the_card(self):
+        axes = plot.graph(self.RIVER)
+        across = {word.get_text(): word.get_position()[0] for word in axes.texts}
+        self.assertEqual(across["Henthorn"], across["Hodder Place"])
+        self.assertLess(across["Henthorn"], across["New Jumbles Rock"])
+        self.assertLess(across["New Jumbles Rock"], across["Samlesbury"])
+        (left, right), (bottom, top) = axes.get_xlim(), axes.get_ylim()
+        for box in self.boxes(axes):
+            self.assertGreaterEqual(box.get_x(), left)
+            self.assertLessEqual(box.get_x() + box.get_width(), right)
+            self.assertGreaterEqual(box.get_y(), bottom)
+            self.assertLessEqual(box.get_y() + box.get_height(), top)
+
+    def test_a_box_is_wide_enough_for_its_name(self):
+        axes = plot.graph(self.RIVER)
+        for word, box in zip(axes.texts, self.boxes(axes)):
+            self.assertGreater(box.get_width(), word.get_window_extent().width / axes.figure.dpi)
+
+    def test_graph_fills_the_outcome_in_the_colour_of_a_measurement(self):
+        boxes = self.boxes(plot.graph(self.RIVER, outcome="Samlesbury"))
+        self.assertEqual([to_hex(box.get_edgecolor()).upper() for box in boxes], [plot.INK] * 3 + [plot.OBSERVED])
+        self.assertEqual([to_hex(box.get_facecolor()).upper() for box in boxes], [plot.PAPER] * 3 + [plot.OBSERVED_FILL])
+
+    def test_a_marked_arrow_is_in_the_colour_of_the_model(self):
+        axes = plot.graph(self.RIVER, marked=[("New Jumbles Rock", "Samlesbury")], mark="read well")
+        arrows = self.arrows(axes)
+        self.assertEqual([to_hex(arrow.get_edgecolor()).upper() for arrow in arrows], [plot.INK, plot.INK, plot.COMPUTED])
+        self.assertEqual([arrow.get_connectionstyle().rad for arrow in arrows], [0, 0, 0])
+        self.assertGreater(arrows[2].get_linewidth(), arrows[0].get_linewidth())
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["read well"])
+
+    def test_a_marked_arrow_that_the_graph_lacks_is_dashed_and_bent(self):
+        arrows = self.arrows(plot.graph(self.RIVER, marked=[("Samlesbury", "New Jumbles Rock")], mark="read backwards"))
+        self.assertEqual(len(arrows), 4)
+        self.assertEqual(to_hex(arrows[3].get_edgecolor()).upper(), plot.COMPUTED)
+        self.assertEqual(arrows[3].get_linestyle(), plot.DASH)
+        self.assertNotEqual(arrows[3].get_connectionstyle().rad, 0)
+        self.assertEqual({arrow.get_linestyle() for arrow in arrows[:3]}, {"-"})
+
+    def test_a_long_bent_arrow_rises_no_higher_than_a_short_one(self):
+        bend = abs(self.arrows(plot.graph([("cause", "effect")], marked=[("effect", "cause")]))[1].get_connectionstyle().rad)
+        self.assertLess(bend, plot.BEND)
+
+    def test_two_bent_arrows_bend_away_from_each_other(self):
+        arrows = self.arrows(plot.graph([("wear", "sound"), ("wear", "current")], marked=[("sound", "wear"), ("current", "wear")]))
+        self.assertLess(arrows[2].get_connectionstyle().rad * arrows[3].get_connectionstyle().rad, 0)
+
+    def test_marks_without_a_name_get_no_legend(self):
+        self.assertEqual(plot.graph(self.RIVER, marked=[("Henthorn", "New Jumbles Rock")]).figure.legends, [])
+
+    def test_a_marked_arrow_must_join_two_columns_of_the_graph(self):
+        with self.assertRaisesRegex(ValueError, "not in it: rain"):
+            plot.graph(self.RIVER, marked=[("rain", "Henthorn")])
+        with self.assertRaisesRegex(ValueError, "itself"):
+            plot.graph(self.RIVER, marked=[("Henthorn", "Henthorn")])
+
+    def test_a_taller_layer_makes_a_taller_graph(self):
+        short = plot.graph([("a", "b")]).figure.get_size_inches()[1]
+        tall = plot.graph([("a", "d"), ("b", "d"), ("c", "d")]).figure.get_size_inches()[1]
+        self.assertGreater(tall, short)
 
     def test_a_chart_sits_on_a_paper_card_with_nothing_behind_it(self):
         figure = plot.effects(self.effects()).figure

@@ -63,6 +63,13 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(self.api("/api/restore", {"column": "age"})[1]["changed"])
         self.assertEqual(self.api("/api/reset", {})[1]["suppressed"], [])
 
+    def test_a_shift_is_explained(self):
+        status, answer = self.api("/api/explain", {"first": 100, "last": 119})
+        self.assertEqual((status, answer["rows"], answer["baseline_rows"]), (200, 20, 100))
+        self.assertEqual([c["name"] for c in answer["columns"]], ["machine", "heat", "load", "age", "site"])
+        self.assertIn("abstain", self.api("/api/explain", {"first": 3, "last": 119})[1])
+        self.assertEqual(self.api("/api/explain", {"first": "x"})[0], 400)
+
     def test_a_command_line_comes_back_as_blocks(self):
         status, answer = self.api("/api/command", {"line": "dok do heat=62"})
         self.assertEqual((status, answer["code"], answer["blocks"][-1]["type"]), (200, 0, "panel"))
