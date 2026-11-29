@@ -89,6 +89,25 @@ The benchmarks are not part of `python -m pytest`: they download datasets and ne
 python -m pytest benchmarks/test_ask.py benchmarks/test_cli.py benchmarks/test_score.py benchmarks/test_graph_questions.py
 ```
 
+## The sheet and the `dok` command
+
+The local app lives in `dokernel/app/`. Its Python side (`session.py`, `cli.py`, `render.py`, `server.py`) uses only the standard library on top of the package, and is tested like the rest with `python -m pytest`.
+
+The pages are written in Vue and TypeScript in `dokernel/app/client/`. A browser cannot run that source, so it is built into `dokernel/app/web/`, and the built files are kept in the repository: people who install with pip have no Node.
+
+```bash
+cd dokernel/app/client
+npm install
+npm run dev      # the pages with live reload; run "dok serve" in another shell first
+npm run check    # type check
+npm test
+npm run build    # writes dokernel/app/web/
+```
+
+If you change anything under `client/`, run `npm run build` and include the rebuilt `web/` in the same pull request. Never edit `web/` by hand.
+
+The look comes from `client/tokens.json` and `client/src/styles/dokernel.css`. Take every colour, radius and shadow from a token.
+
 ## The query schema is a contract too
 
 `CausalQuery` in `dokernel/ask/schema.py` is what AI models are asked to fill in, so every integration depends on its field names and meanings. Adding an optional field to `Answer` is safe. Renaming or removing a field of `CausalQuery`, or changing what one means, breaks existing integrations: open an issue first.
@@ -98,7 +117,8 @@ The package itself must stay free of any AI provider's library. Examples for a s
 ## Style
 
 - Match the code around your change: plain names, short functions, docstrings that say what a thing is for.
-- Keep the package self-contained. It may import the standard library and the dependencies declared in `pyproject.toml`, nothing else; a test enforces this.
+- Keep the package self-contained. It may import the standard library and the dependencies declared in `pyproject.toml`, nothing else; a test enforces this. matplotlib is optional: only `dokernel/plot.py` may import it, and only inside a function, so the package still imports without it.
+- Charts take their colours, line and corner from the same tokens as the pages (`dokernel/app/client/tokens.json`); `tests/test_plot.py` compares them.
 - Keep the benchmarks on the released package. They load models through `benchmarks/ask.py`, which uses the package's own table and prediction code, and never a copy of it.
 - Tests go in `tests/`, as `unittest.TestCase` classes, and must not need weights or a network connection.
 

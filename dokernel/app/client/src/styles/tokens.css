@@ -1,0 +1,108 @@
+/* DoKernel UI tokens. Made from tokens.json by tools/make.mjs: change that file, not this one. */
+
+:root {
+  /* Neutrals */
+  --ink: #1B1B3A;
+  --ink-2: #33365A;
+  --ink-3: #4A4E6A;
+  --dim: #5C607A;
+  --muted: #6B6F8C;
+  --paper: #FFFFFF;
+  --desk: #C9D2FF;
+  --win: #F5F6FB;
+  --head: #EEF0F8;
+  --grid: #DADEEC;
+  --rule: #C3C8DC;
+  --tab: #E3E6F2;
+  --zero: #8D92B0;
+
+  /* Intervention */
+  --do: #3355FF;
+  --do-t: #2238C9;
+  --do-bg: #E3E8FF;
+
+  /* Outcome */
+  --y: #D6257F;
+  --y-t: #B4186A;
+  --y-bg: #FFE9F3;
+  --y-fill: #FFD3E6;
+
+  /* Computed result */
+  --fx: #6A3DE8;
+  --fx-t: #5A2FD1;
+  --fx-bg: #F1EBFF;
+  --fx-fill: rgba(106, 61, 232, 0.22);
+
+  /* Identified */
+  --ok: #19B38A;
+  --ok-t: #0B7A54;
+  --ok-bg: #D6F5E8;
+
+  /* Abstain */
+  --abst: #FFD44A;
+  --abst-bg: #FFF1BF;
+
+  /* Influence */
+  --down: #0A7C7C;
+  --down-t: #0A6E6E;
+  --down-bg: #D5F2F2;
+  --down-fill: rgba(10, 124, 124, 0.25);
+  --up: #F06A4F;
+  --up-t: #B5361F;
+  --up-bg: #FFE1DB;
+  --up-fill: rgba(240, 106, 79, 0.28);
+
+  /* Suppressed */
+  --off-bg: #DFE2EE;
+  --off-bg-2: #F1F2F7;
+
+  /* Patterns */
+  --dot: rgba(27, 27, 58, 0.12);
+  --stripe: rgba(27, 27, 58, 0.45);
+
+  /* Title bars */
+  --bar-sheet: #B8C5FF;
+  --bar-effect: #D9CCFF;
+  --bar-ok: #BDEFD8;
+  --bar-term: #FFB8D9;
+  --bar-help: #BFEDED;
+
+  /* Terminal */
+  --term: #17183F;
+  --term-text: #F0F1FF;
+  --term-dim: #A3A8D0;
+  --term-faint: #5B6096;
+  --term-green: #6FE3B6;
+  --term-blue: #9DB0FF;
+  --term-pink: #FF9CCB;
+  --term-violet: #C4AEFF;
+  --term-teal: #6FDADA;
+  --term-coral: #FF9A85;
+  --term-yellow: #FFD44A;
+  --term-none: #8A7A3A;
+
+  /* pattern */
+  --dots: radial-gradient(var(--dot) 1px, transparent 1px);
+  --stripes: repeating-linear-gradient(180deg, var(--stripe) 0 1.5px, transparent 1.5px 4.75px);
+  --hatch: repeating-linear-gradient(135deg, var(--off-bg-2) 0 5px, var(--off-bg) 5px 6px);
+
+  /* radius */
+  --r-window: 12px;
+  --r-control: 8px;
+  --r-field: 6px;
+  --r-chip: 4px;
+
+  /* line */
+  --line: 1.5px;
+
+  /* shadow */
+  --raised: 0 2px 0 #1B1B3A;
+  --sunk: inset 0 2px 0 rgba(27, 27, 58, 0.22);
+  --window: 0 3px 0 #1B1B3A, 0 18px 40px rgba(27, 27, 58, 0.20);
+  --menu: 0 3px 0 #1B1B3A, 0 12px 24px rgba(27, 27, 58, 0.18);
+
+  /* type */
+  --ui: Inter, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --title: 'Space Grotesk', Inter, sans-serif;
+}

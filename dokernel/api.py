@@ -9,11 +9,12 @@ import pandas as pd
 import torch
 
 from . import hub
-from .predict import device_for, means
+from .predict import answers, device_for, means
 from .preprocessing import Table, table
 
 MIN_ROWS = 10  # fewer rows than this leave too little evidence to ask anything of
 PUSHES = (-2.0, -1.0, -0.5, 0.5, 1.0, 2.0)  # attribute(): the pushes tried on every column, in its standard deviations
+GROUPS = 8  # set(): the asked rows are pushed in this many groups along the values of the column
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,30 @@ class Effect:
         )
 
 
+@dataclass(frozen=True)
+class Setting:
+    outcome: str
+    column: str
+    value: float  # the value the column is set to, in its own units
+    change: float  # the average change that takes the asked rows there, in the column's own units
+    change_sd: float  # the largest push sent, in the column's standard deviations
+    effect: float  # the predicted move of the outcome, in its own units
+    effect_sd: float  # the same move in the outcome's standard deviations
+    spread: float  # standard deviation of `effect` across the repeats; 0 with one repeat
+    baseline: float  # the predicted outcome of the asked rows with no push
+    rows: int  # rows of the pool
+    asked: int  # of which asked, averaged over the repeats
+    grid: np.ndarray | None = None  # with curves: values of the outcome, in its own units
+    before: np.ndarray | None = None  # the predicted probability of each value with no push
+    after: np.ndarray | None = None  # and with the column set
+
+    def __str__(self) -> str:
+        return (
+            f"do({self.column} = {self.value:g}) moves {self.outcome} by {self.effect:+.4g} "
+            f"(±{self.spread:.2g} across repeats), from {self.baseline:.4g}"
+        )
+
+
 @dataclass
 class Probe:
     moves: np.ndarray  
@@ -54,6 +79,13 @@ def draw(frame: pd.DataFrame, seed: tuple[int, ...], max_rows: int, hide: float)
     asked = np.random.default_rng([*seed, 1]).random(rows) < hide
     asked[0], asked[-2:] = True, False
     return pool, asked
+
+
+def row_groups(values: np.ndarray, groups: int) -> list[np.ndarray]:
+    distinct = np.unique(values)
+    if len(distinct) <= max(groups, 1):
+        return [np.flatnonzero(values == value) for value in distinct]
+    return [part for part in np.array_split(np.argsort(values, kind="stable"), groups) if len(part)]
 
 
 def crossing(pushes: np.ndarray, moves: np.ndarray, wanted: float) -> float:
@@ -287,6 +319,122 @@ class DoKernel:
         result = result.iloc[order].reset_index(drop=True)
         result.attrs.update(outcome=outcome, requested_move=wanted, relative_change=float(change) if relative else None, pushes=tuple(tried.tolist()))
         return result
+
+    def _ask_set(self, pool: pd.DataFrame, asked: np.ndarray, chosen: list[str], outcome: str, column: str, value: float,
+                 groups: int, batch_size: int, curves: bool):
+        built = self._table(pool, chosen, outcome)
+        scale = float(built.scale[column])
+        values = pool[column].to_numpy(dtype=float)[np.flatnonzero(asked)]
+        parts = row_groups(values, groups)
+        shifts = torch.zeros(1 + len(parts), built.x.shape[2])
+        largest = 0.0
+        for k, part in enumerate(parts):
+            push = (float(value) - float(values[part].mean())) / scale
+            if abs(push) > self.bound:
+                raise ValueError(
+                    f"setting {column!r} to {value:g} is {push:+.1f} standard deviations away for some rows; "
+                    f"the model reads pushes up to ±{self.bound:g}"
+                )
+            shifts[1 + k, built.slot(column)] = push
+            largest = max(largest, abs(push))
+        got = answers(self.model, built.x, built.shown, built.y, torch.tensor(asked), shifts, batch_size, histograms=curves)
+        rows, masses = (got[0].numpy().astype(float), got[1].numpy().astype(float)) if curves else (got.numpy().astype(float), None)
+        before, after = rows[0], np.empty(len(values))
+        for k, part in enumerate(parts):
+            after[part] = rows[1 + k, part]
+        mass_before = mass_after = None
+        if masses is not None:
+            mass_before = masses[0].mean(axis=0)
+            mass_after = sum(masses[1 + k, part].sum(axis=0) for k, part in enumerate(parts)) / len(values)
+        return built, values, before, after, largest, mass_before, mass_after
+
+    def set(
+        self,
+        data: pd.DataFrame,
+        *,
+        outcome: str,
+        column: str,
+        value: float,
+        columns: list[str] | None = None,
+        groups: int = GROUPS,
+        repeats: int = 3,
+        seed: int = 0,
+        max_rows: int = 512,
+        hide: float = 0.2,
+        batch_size: int = 4,
+        curves: bool = False,
+    ) -> Setting:
+        chosen = self._columns(data, outcome, columns)
+        if column not in chosen or column == outcome:
+            raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
+        repeats = max(1, repeats)
+        effects, effects_sd, baselines, changes, asked_rows = (np.zeros(repeats) for _ in range(5))
+        centres, scales = np.zeros(repeats), np.zeros(repeats)
+        largest, rows, mass_before, mass_after = 0.0, 0, 0.0, 0.0
+        for repeat in range(repeats):
+            pool, asked = draw(data[chosen], (seed, repeat), max_rows, hide)
+            built, values, before, after, push, m_before, m_after = self._ask_set(pool, asked, chosen, outcome, column, value, groups, batch_size, curves)
+            centres[repeat], scales[repeat] = float(built.centre[outcome]), float(built.scale[outcome])
+            effects_sd[repeat] = float((after - before).mean())
+            effects[repeat] = effects_sd[repeat] * scales[repeat]
+            baselines[repeat] = float(before.mean()) * scales[repeat] + centres[repeat]
+            changes[repeat] = float(value) - float(values.mean())
+            asked_rows[repeat] = len(values)
+            largest, rows = max(largest, push), len(pool)
+            if curves:
+                mass_before, mass_after = mass_before + m_before / repeats, mass_after + m_after / repeats
+        grid = None
+        if curves:
+            grid = self.model.centres.detach().cpu().numpy().astype(float) * float(scales.mean()) + float(centres.mean())
+        return Setting(
+            outcome=outcome,
+            column=column,
+            value=float(value),
+            change=float(changes.mean()),
+            change_sd=float(largest),
+            effect=float(effects.mean()),
+            effect_sd=float(effects_sd.mean()),
+            spread=float(effects.std(ddof=1)) if repeats > 1 else 0.0,
+            baseline=float(baselines.mean()),
+            rows=rows,
+            asked=int(round(float(asked_rows.mean()))),
+            grid=grid,
+            before=mass_before if curves else None,
+            after=mass_after if curves else None,
+        )
+
+    def set_rows(
+        self,
+        data: pd.DataFrame,
+        *,
+        outcome: str,
+        column: str,
+        value: float,
+        rows: list,
+        columns: list[str] | None = None,
+        groups: int = GROUPS,
+        seed: int = 0,
+        max_rows: int = 512,
+        batch_size: int = 4,
+    ) -> pd.DataFrame:
+        chosen = self._columns(data, outcome, columns)
+        if column not in chosen or column == outcome:
+            raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
+        wanted = list(dict.fromkeys(rows))
+        if not wanted:
+            return pd.DataFrame({"before": [], "after": []})
+        others = data[chosen].drop(index=wanted)
+        if len(others) < 2:
+            raise ValueError("the table needs at least two rows besides the ones asked")
+        if len(wanted) > max_rows - 2:
+            raise ValueError(f"{len(wanted)} rows are asked; at most {max_rows - 2} can be asked at once")
+        kept = np.random.default_rng([seed, 2]).choice(len(others), min(len(others), max_rows - len(wanted)), replace=False)
+        pool = pd.concat([others.iloc[np.sort(kept)], data.loc[wanted, chosen]], ignore_index=True)
+        asked = np.zeros(len(pool), dtype=bool)
+        asked[len(pool) - len(wanted):] = True
+        built, _, before, after, _, _, _ = self._ask_set(pool, asked, chosen, outcome, column, value, groups, batch_size, False)
+        centre, scale = float(built.centre[outcome]), float(built.scale[outcome])
+        return pd.DataFrame({"before": before * scale + centre, "after": after * scale + centre}, index=wanted)
 
     def answer(self, query, table: pd.DataFrame, **options):
         from .ask import answer, parse_query

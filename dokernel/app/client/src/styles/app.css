@@ -1,0 +1,74 @@
+/*
+ * What the built pages add to the look study (dokernel.css): the states the designs do not draw.
+ * Every value is a token.
+ */
+
+/* Long tables: the grid scrolls inside its window, and the three head rows stay in place. */
+.sheet .scroll { overflow: auto; max-height: max(260px, calc(100vh - 290px)); scrollbar-width: thin; scrollbar-color: var(--ink-3) var(--head); }
+.sheet .scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.sheet .scroll::-webkit-scrollbar-track { background: var(--head); }
+.sheet .scroll::-webkit-scrollbar-thumb { background: var(--ink-3); border: 2px solid var(--head); border-radius: var(--r-field); }
+.grid .corner, .grid .letter { position: sticky; top: 0; z-index: 3; }
+.grid .c.h { position: sticky; top: 31px; z-index: 3; }
+.grid .sp { position: sticky; top: 61px; z-index: 3; }
+.grid .gap { grid-column: 1 / -1; }
+.grid .c.h { display: block; line-height: 29px; text-overflow: ellipsis; }
+
+/* A text column: shown, not read by the model. */
+.tag.text { background: var(--ink-3); }
+.grid .is-text { color: var(--ink-3); }
+
+/* The model is working, or a quick answer is on screen. */
+.model.is-busy i { background: var(--abst); animation: dkpulse 0.9s steps(2) infinite; }
+@keyframes dkpulse { 50% { background: var(--paper); } }
+@media (prefers-reduced-motion: reduce) { .model.is-busy i { animation: none; } }
+.pane.is-stale .big, .pane.is-stale .plot, .status.is-stale .r, .grid.is-stale .is-fx { opacity: 0.55; }
+
+/* No file yet, a file being dropped, a refusal from the server. */
+.empty { padding: 56px 24px; background: var(--paper); text-align: center; font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
+.empty p { margin: 0; }
+.empty code { font-family: var(--mono); font-weight: 700; color: var(--ink); }
+.sheet.is-drop { outline: 3px dashed var(--do); outline-offset: -6px; }
+.trouble { padding: 8px 12px; border-top: 1px solid var(--rule); background: var(--abst-bg); font-size: 12.5px; color: var(--ink); }
+
+/* The terminal's influence table: the name column is as wide as the longest name. */
+.tty .inf.fit { grid-template-columns: 3ch var(--names, 12ch) 21ch 9ch minmax(0, 1fr); }
+.tty .block + .block { margin-top: 6px; }
+.tty .man.fit { grid-template-columns: 38ch auto; }
+
+/* Rows can be selected: a press or a drag on the cells or on the row numbers. rng-a and rng-b are the first and the last row of the range; in-rng is the range while its change is explained. */
+.grid .c[data-row] { cursor: cell; user-select: none; -webkit-user-select: none; }
+.grid .rownum { border-top: 0; border-left: 0; cursor: pointer; }
+.grid .rownum[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.grid .rownum:focus-visible { outline-offset: -2px; }
+.grid.by-pointer .rownum:focus-visible { outline: 0; }
+.grid .rng-a::after, .grid .rng-b::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
+.grid .rng-a::after { box-shadow: inset 0 2px 0 var(--ink); }
+.grid .rng-b::after { box-shadow: inset 0 -2px 0 var(--ink); }
+.grid .rng-a.rng-b::after { box-shadow: inset 0 2px 0 var(--ink), inset 0 -2px 0 var(--ink); }
+.grid .in-rng { background: var(--head); }
+.grid .in-rng.is-off { background: var(--hatch); }
+.grid .in-rng.is-y { background: var(--y-fill); }
+.namebox { width: auto; min-width: 72px; padding: 0 8px; }
+
+/* Explain shift: the toolbar command, the bar of a column's part in row 2, and the list of parts in the Shift window. */
+.btn.why.is-on { background: var(--y-bg); }
+.sp .part { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.sp .part.down { fill: var(--down-fill); stroke: var(--down); }
+.sp .part.up { fill: var(--up-fill); stroke: var(--up); }
+.grid.is-wait .sp.spark, .pane.is-stale .parts { opacity: 0.55; }
+.big b.obs { color: var(--y-t); }
+.parts { margin: 0; padding: 10px 0 0; list-style: none; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--rule); }
+.parts li { display: grid; grid-template-columns: minmax(0, 1fr) 80px; align-items: center; column-gap: 10px; row-gap: 4px; font-family: var(--mono); font-size: 12.5px; }
+.parts .who { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.parts .who b { font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.parts .who span { font-size: 11.5px; color: var(--ink-3); }
+.parts .pts { font-weight: 700; text-align: right; white-space: nowrap; }
+.parts .track { height: 10px; border: var(--line) solid var(--ink); border-radius: var(--r-chip); background: var(--paper); overflow: hidden; }
+.parts .track i { display: block; height: 100%; background: var(--dim); }
+.parts .pct { font-size: 11.5px; font-weight: 500; text-align: right; color: var(--ink-3); }
+.parts .up .pts { color: var(--up-t); }
+.parts .up .track i { background: var(--up); }
+.parts .down .pts { color: var(--down-t); }
+.parts .down .track i { background: var(--down); }
+.parts .rest .who b { color: var(--ink-3); }

@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 from dokernel import DoKernel, InterventionModel, ModelSettings
-from dokernel.api import PUSHES, crossing, draw
+from dokernel.api import PUSHES, crossing, draw, row_groups
 from dokernel.model import Architecture
 
 
@@ -245,6 +245,83 @@ class RealNetworkTests(unittest.TestCase):
         network = InterventionModel(6, ModelSettings(width=16, layers=1, heads=2, bins=41, bound=3.0))
         built = DoKernel(network, device="cpu")._table(frame, list(frame.columns), "breakdowns")
         self.assertEqual(float(built.x.abs().max()), 3.0)
+
+
+class HistogramWorld(LinearWorld):
+    def __init__(self, weights: list[float], bins: int = 201, **options) -> None:
+        super().__init__(weights, **options)
+        self.centres = torch.linspace(-self.bound, self.bound, bins)
+
+    def forward(self, x, shown, y, asked, shift=None):
+        answer = super().forward(x, shown, y, asked, shift)
+        return -1e4 * (self.centres - answer) ** 2
+
+    def mean(self, logits):
+        return logits.softmax(dim=-1) @ self.centres
+
+
+class SetTests(unittest.TestCase):
+    def test_the_effect_is_the_known_one(self):
+        frame = data(300)
+        columns = list(frame.columns)
+        for column, weight in WEIGHTS.items():
+            with self.subTest(column=column):
+                value = float(frame[column].mean() + 0.5 * frame[column].std())
+                answer = world().set(frame, outcome="breakdowns", column=column, value=value, max_rows=120, repeats=2, seed=3)
+                expected, expected_sd = [], []
+                for repeat in range(2):
+                    pool, asked = draw(frame[columns], (3, repeat), 120, 0.2)
+                    scale = pool.std()
+                    push = (value - float(pool.loc[asked, column].mean())) / float(scale[column])
+                    expected_sd.append(weight * push)
+                    expected.append(weight * push * float(scale["breakdowns"]))
+                self.assertAlmostEqual(answer.effect_sd, float(np.mean(expected_sd)), places=4)
+                self.assertAlmostEqual(answer.effect, float(np.mean(expected)), places=3)
+                self.assertEqual((answer.outcome, answer.column, answer.value, answer.rows), ("breakdowns", column, value, 120))
+                self.assertIsNone(answer.grid)
+                self.assertIn(f"do({column} = ", str(answer))
+
+    def test_every_row_is_pushed_from_where_it_is(self):
+        frame = data(200)
+        frame["heat"] = np.resize([50.0, 60.0, 70.0], len(frame))
+        model = world()
+        rows = [3, 4, 5, 10, 11]
+        got = model.set_rows(frame, outcome="breakdowns", column="heat", value=65.0, rows=rows, max_rows=100, seed=1)
+        self.assertEqual(list(got.index), rows)
+        self.assertEqual(list(got.columns), ["before", "after"])
+        moved = (got["after"] - got["before"]).to_numpy()
+        gaps = 65.0 - frame.loc[rows, "heat"].to_numpy()
+        slopes = moved / gaps
+        self.assertTrue(np.allclose(slopes, slopes[0], rtol=1e-3))
+        self.assertGreater(slopes[0], 0)
+        self.assertTrue(all(shape[1] == 100 for shape in model.model.seen))
+
+    def test_rows_with_many_values_are_pushed_in_groups(self):
+        values = np.arange(40.0)
+        self.assertEqual([len(part) for part in row_groups(values, 8)], [5] * 8)
+        self.assertEqual(sorted(np.concatenate(row_groups(values, 8)).tolist()), list(range(40)))
+        self.assertEqual(len(row_groups(np.resize([1.0, 2.0, 3.0], 40), 8)), 3)
+        self.assertEqual(len(row_groups(values, 1)), 1)
+
+    def test_a_value_beyond_the_models_range_is_refused(self):
+        frame = data()
+        with self.assertRaisesRegex(ValueError, "standard deviations"):
+            world().set(frame, outcome="breakdowns", column="heat", value=1e6)
+        with self.assertRaisesRegex(ValueError, "not the outcome"):
+            world().set(frame, outcome="breakdowns", column="breakdowns", value=1.0)
+        with self.assertRaisesRegex(ValueError, "at most"):
+            world().set_rows(frame, outcome="breakdowns", column="heat", value=60.0, rows=list(range(30)), max_rows=20)
+
+    def test_the_curves_are_the_predicted_outcome_before_and_after(self):
+        frame = data(300)
+        model = DoKernel(HistogramWorld(list(WEIGHTS.values())), device="cpu")
+        value = float(frame["heat"].mean() + frame["heat"].std())
+        answer = model.set(frame, outcome="breakdowns", column="heat", value=value, max_rows=120, curves=True)
+        self.assertEqual((len(answer.grid), len(answer.before), len(answer.after)), (201, 201, 201))
+        self.assertAlmostEqual(float(answer.before.sum()), 1.0, places=4)
+        self.assertAlmostEqual(float(answer.after.sum()), 1.0, places=4)
+        self.assertAlmostEqual(float(answer.grid @ answer.before), answer.baseline, delta=0.02 * abs(answer.baseline))
+        self.assertAlmostEqual(float(answer.grid @ (answer.after - answer.before)), answer.effect, delta=0.05 * abs(answer.effect))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-from .api import DoKernel, Effect
+from .api import DoKernel, Effect, Setting
 from .model import Architecture, InterventionModel, ModelSettings
 from .preprocessing import Table, table, to_continuous
 
@@ -10,6 +10,7 @@ __all__ = [
     "Effect",
     "InterventionModel",
     "ModelSettings",
+    "Setting",
     "Table",
     "table",
     "to_continuous",

@@ -37,12 +37,20 @@ class PublicSurfaceTests(unittest.TestCase):
 
     def test_the_package_imports_only_its_declared_dependencies(self):
         allowed = {"dokernel", "torch", "numpy", "pandas", "pydantic", "safetensors", "huggingface_hub"}
+        optional = {"dokernel/plot.py": {"matplotlib"}}
         import sys
 
         standard = set(sys.stdlib_module_names)
         for path in sorted((ROOT / "dokernel").rglob("*.py")):
-            with self.subTest(file=str(path.relative_to(ROOT))):
-                self.assertEqual(imported_modules(path) - standard - allowed, set())
+            name = path.relative_to(ROOT).as_posix()
+            with self.subTest(file=name):
+                self.assertEqual(imported_modules(path) - standard - allowed - optional.get(name, set()), set())
+
+    def test_an_optional_dependency_is_imported_only_when_it_is_used(self):
+        tree = ast.parse((ROOT / "dokernel" / "plot.py").read_text())
+        at_the_top = {alias.name.split(".")[0] for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
+        at_the_top |= {node.module.split(".")[0] for node in tree.body if isinstance(node, ast.ImportFrom) and node.module}
+        self.assertNotIn("matplotlib", at_the_top)
 
     def test_the_benchmarks_import_nothing_private(self):
         sources = sorted((ROOT / "benchmarks").rglob("*.py"))
