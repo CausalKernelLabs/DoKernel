@@ -216,18 +216,19 @@ def _figure(rows: int, row: float, legend: bool):
     return pyplot.subplots(figsize=(7, row * rows + 2 * EDGE + HEAD + (KEY if legend else 0) + 0.62))
 
 
-def _card(figure, axes, title: str, legend: bool, logo: bool, key: float = 1.0) -> None:
+def _card(figure, axes, title: str, legend: bool, logo: bool, key: float = 1.0, gap: float | None = None) -> None:
     """The window of the design system around a chart: paper, an ink outline, a hard shadow, the title and the logo in its head.
-    `key` is the length of a mark in the legend, in letters: 1 for the square of a bar, more for a line."""
+    `key` is the length of a mark in the legend, in letters: 1 for the square of a bar, more for a line. `gap` is the room
+    between two charts on one card, in letters; the legend is that of `axes`."""
     from matplotlib.patches import FancyBboxPatch
 
     width, height = figure.get_size_inches()
     left, top = EDGE / width, 1 - EDGE / height
-    figure.tight_layout(pad=0, rect=(left, (EDGE + DROP) / height, 1 - left, 1 - (EDGE + HEAD + (KEY if legend else 0)) / height))
+    figure.tight_layout(pad=0, h_pad=gap, rect=(left, (EDGE + DROP) / height, 1 - left, 1 - (EDGE + HEAD + (KEY if legend else 0)) / height))
     head = figure.text(left, top, title, ha="left", va="top", family=fonts()["title"], size=12.5, weight=700, color=INK)
     if legend:
         figure.legend(*axes.get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(left, 1 - (EDGE + HEAD - 0.06) / height),
-                      ncols=3, borderpad=0, borderaxespad=0, handlelength=key, handleheight=1.0, handletextpad=0.5, columnspacing=1.5)
+                      ncols=4, borderpad=0, borderaxespad=0, handlelength=key, handleheight=1.0, handletextpad=0.5, columnspacing=1.5)
     figure.patch.set_visible(False)
     shape = f"round,pad=0,rounding_size={RADIUS}"
     for lift, fill, order in ((0.0, INK, -3), (DROP, PAPER, -2)):
@@ -267,7 +268,7 @@ def effects(table: pd.DataFrame, *, title: str | None = None, label: str | None 
 def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None = None, logo: bool = True, neutral: str = "correlation"):
     """Up to three columns as bars, a group per row. Returns the axes.
 
-    The colour says what a column is. The column called `model` or `predicted` (if there is none, the last one) is drawn
+    The colour says what a column is. The column called `model`, `predicted` or `dokernel` (if there is none, the last one) is drawn
     in the colour of the model's answers. The column named by `neutral`, by default one called `correlation`, is drawn in
     grey: it is for what the raw table alone would suggest. Any other column is drawn in the colour of a measurement.
     `logo=False` leaves the DoKernel logo off the chart."""
@@ -275,7 +276,7 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
     others = [name for name in names if name != neutral]
     if not names or len(others) > 2 or len(names) > 3:
         raise ValueError(f"compare() draws a measurement, the model's answer and, in grey, a column called {neutral!r}: three columns at most")
-    model = next((name for name in others if str(name).lower() in ("model", "predicted")), others[-1] if len(others) == 2 else None)
+    model = next((name for name in others if str(name).lower() in ("model", "predicted", "dokernel")), others[-1] if len(others) == 2 else None)
     kinds = {neutral: (DIM, GRID), model: (COMPUTED, tint(COMPUTED, COMPUTED_FILL))}
     styles = [kinds.get(name, (OBSERVED, OBSERVED_FILL)) for name in names]
     thickness = 0.76 / len(table.columns)
@@ -295,6 +296,86 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
             axes.set_xlabel(label)
         _card(figure, axes, title or "Measured and computed", legend=True, logo=logo)
     return axes
+
+
+def _gap(axes, start: float, end: float, height: float, name: str, colour: str, below: bool = False) -> None:
+    """An arrow between the levels of two arms, with the difference between them written beside it."""
+    axes.annotate("", (end, height), (start, height), arrowprops={"arrowstyle": "<->", "color": colour, "shrinkA": 7, "shrinkB": 7})
+    axes.text((start + end) / 2, height + (-0.7 if below else 0.5), f"{name}: {signed(end - start)}", ha="center",
+              va="top" if below else "bottom", color=colour)
+
+
+def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, sizes=(100, 1_000, 10_000), arms=("held back", "treated"),
+          unit: str = "unit", title: str | None = None, label: str | None = None, logo: bool = True):
+    """A trial with two arms, from a table with one row per unit, as two charts on one card. Returns the two axes.
+
+    The top chart shows why rows are put into groups. For the rows as they are and for each of `sizes`, a bar covers the
+    middle 95% of the rows of an arm and a line marks their mean. A group is the mean outcome of that many rows of one
+    arm, in the order of the table; rows that do not fill a group are left out. The bottom chart shows every group of
+    the largest size as a mark, the mean of each arm as a dashed line, and the distance between the two means, which is
+    what the trial found.
+
+    `model` is the model's answer for the two arms, the arm with the lower treatment value first: for each arm, the
+    `baseline + effect` of `DoKernel.set()`. `arms` names the two arms in the same order and `unit` says what a row is.
+    `logo=False` leaves the DoKernel logo off the chart."""
+    table = table[[treatment, outcome]].dropna().astype(float)
+    if table[treatment].nunique() != 2:
+        raise ValueError(f"trial() compares two arms, and {treatment!r} holds {table[treatment].nunique()} values")
+    answers = None if model is None else [float(value) for value in model]
+    if answers is not None and len(answers) != 2:
+        raise ValueError("`model` is the model's answer for each of the two arms")
+    rows = [(1, [part for _, part in table.groupby(treatment)[outcome]])]
+    for size in sorted(sizes):
+        found = table.groupby([treatment, table.groupby(treatment).cumcount() // size])[outcome].agg(["mean", "size"])
+        parts = [part for _, part in found.loc[found["size"] == size, "mean"].groupby(level=0)]
+        if len(parts) != 2:
+            raise ValueError(f"an arm of the table has fewer than {size:,} rows: give smaller `sizes`")
+        rows.append((size, parts))
+    styles = [("s", DIM, GRID), ("o", OBSERVED, OBSERVED_FILL)]  # the mark, the line and the fill of each arm
+    bands = [[part.quantile([0.025, 0.975]).tolist() for part in parts] for _, parts in rows]
+    edges = [edge for row in bands[1:] for band in row for edge in band]
+    room = 0.125 * (max(edges) - min(edges)) or 1.0
+    low, high = min(edges) - room, max(edges) + room  # the scale of the top chart is that of the groups
+    beyond = 0.02 * (high - low)  # and it ends close to where the outcome ends: a rate has no room below zero
+    low, high = max(low, table[outcome].min() - beyond), min(high, table[outcome].max() + beyond)
+    with _themed():
+        figure, (top, bottom) = _matplotlib().pyplot.subplots(2, 1, figsize=(7, 0.5 * len(rows) + 5.0), height_ratios=[0.5 * len(rows), 2.0])
+        for row, ((_, parts), found) in enumerate(zip(rows, bands)):
+            if any(start < low or end > high for start, end in found):  # single rows can lie far outside the scale of the groups
+                two = table[outcome].nunique() == 2
+                first, last = (table[outcome].min(), table[outcome].max()) if two else (min(start for start, _ in found), max(end for _, end in found))
+                note = f"every row is {first:.3g} or {last:.3g}" if two else f"most rows are between {first:.3g} and {last:.3g}"
+                top.text(0.02, row, note + ", outside this scale", transform=top.get_yaxis_transform(), va="center", color=INK_3)
+                continue
+            for k, (part, (start, end), (_, line, fill)) in enumerate(zip(parts, found, styles)):
+                place = row + 0.36 * (k - 0.5)
+                top.barh(place, end - start, left=start, height=0.28, facecolor=fill, edgecolor=line, linewidth=1.3)
+                top.plot([part.mean()] * 2, [place - 0.2, place + 0.2], color=INK, linewidth=2)
+        names = [f"{size:,} {unit}{'' if size == 1 else 's'} per row\n{sum(len(part) for part in parts):,} rows" for size, parts in rows]
+        top.set_yticks(range(len(rows)), names)
+        top.set(xlim=(low, high), ylim=(len(rows) - 0.4, -0.6), xlabel=label or outcome)
+        top.grid(axis="x")
+        top.set_axisbelow(True)
+        top.set_title("Bar: the middle 95% of the rows of an arm. Line: their mean.", loc="left", size=9)
+
+        size, parts = rows[-1]
+        every = pd.concat(parts).sort_values()
+        step = (every.iloc[-1] - every.iloc[0]) / 40 or 1.0
+        level = every.groupby((every / step).round()).cumcount()  # groups with nearly the same mean are stacked
+        for part, name, (mark, line, fill) in zip(parts, arms, styles):
+            bottom.scatter(part, level.reindex(part.index), marker=mark, s=30, facecolor=fill, edgecolor=line, linewidth=1, label=str(name))
+            bottom.axvline(part.mean(), color=INK, linewidth=1, linestyle="--", label="mean of an arm" if part is parts[-1] else None)
+        above = level.max() + 1.5
+        _gap(bottom, parts[0].mean(), parts[1].mean(), above, "trial", INK)
+        if answers is not None:
+            bottom.scatter(answers, [-2, -2], marker="o", s=90, facecolor=COMPUTED, edgecolor=INK, zorder=4, label="dokernel")
+            _gap(bottom, *answers, -2, "dokernel", COMPUTED, below=True)
+        bottom.set(yticks=[], ylim=(-1 if answers is None else -4.6, above + 2.4), xlabel=label or outcome)
+        bottom.grid(axis="x")
+        bottom.set_axisbelow(True)
+        bottom.set_title(f"{size:,} {unit}s per row, zoomed: each mark is one row", loc="left", size=9)
+        _card(figure, bottom, title or f"What {treatment} does to {outcome}", legend=True, logo=logo, key=1.6, gap=1.6)
+    return top, bottom
 
 
 def _pairs(arrows) -> list[tuple]:
