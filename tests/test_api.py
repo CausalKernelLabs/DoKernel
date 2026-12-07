@@ -218,7 +218,7 @@ class AttributeTests(unittest.TestCase):
 
 
 class RealNetworkTests(unittest.TestCase):
-    def test_both_architectures_answer_both_questions(self):
+    def test_every_architecture_answers_both_questions(self):
         frame = data(40)
         for architecture in Architecture:
             with self.subTest(architecture=architecture):
@@ -234,7 +234,7 @@ class RealNetworkTests(unittest.TestCase):
     def test_tables_are_cut_to_their_width_only_where_that_changes_nothing(self):
         frame = data(40)
         columns = list(frame.columns)
-        for architecture, slots in ((Architecture.CELL, 4), (Architecture.CONVOLUTION, 6)):
+        for architecture, slots in ((Architecture.CELL, 4), (Architecture.CONVOLUTION, 6), (Architecture.CAUSAL, 4)):
             network = InterventionModel(6, ModelSettings(architecture=architecture, width=16, layers=1, heads=2, bins=41, bound=10.0))
             built = DoKernel(network, device="cpu")._table(frame, columns, "breakdowns")
             self.assertEqual(built.x.shape[2], slots, architecture)
@@ -322,6 +322,76 @@ class SetTests(unittest.TestCase):
         self.assertAlmostEqual(float(answer.after.sum()), 1.0, places=4)
         self.assertAlmostEqual(float(answer.grid @ answer.before), answer.baseline, delta=0.02 * abs(answer.baseline))
         self.assertAlmostEqual(float(answer.grid @ (answer.after - answer.before)), answer.effect, delta=0.05 * abs(answer.effect))
+
+
+class TwoWayTests(unittest.TestCase):
+    """two_way(): a push of the column and a push of the outcome, on the same rows.
+
+    In LinearWorld a column moves what is read by the weight of its slot. When another column is read, the outcome
+    is in the last slot. So with heat in slot 0, the first weight is the answer to a push of heat and the last weight
+    the answer to a push of the outcome, each for one standard deviation."""
+
+    def ask(self, weights: list[float], **options):
+        return DoKernel(LinearWorld(weights), device="cpu").two_way(data(), outcome="breakdowns", column="heat", **options)
+
+    def test_the_two_answers_are_the_moves_for_a_push_each_way(self):
+        got = self.ask([0.8, -0.4, 0.1, -0.2])
+        self.assertEqual((got.outcome, got.column, got.push_sd), ("breakdowns", "heat", 2.0))
+        self.assertAlmostEqual(got.effect_sd, 1.6, places=4)
+        self.assertAlmostEqual(got.reverse_sd, -0.4, places=4)  # with its sign
+        self.assertAlmostEqual(got.ratio, 4.0, places=3)
+        self.assertFalse(got.close)
+        self.assertIn("heat moves breakdowns by +1.6 sd, breakdowns moves heat by -0.4 sd (not close)", str(got))
+        self.assertAlmostEqual(self.ask([0.8, -0.4, 0.1, -0.2], push_sd=1.0).effect_sd, 0.8, places=4)
+        other = world().two_way(data(), outcome="breakdowns", column="load")  # another column: its own slot
+        self.assertAlmostEqual(other.effect_sd, 2 * WEIGHTS["load"], places=4)
+        self.assertEqual((other.reverse_sd, other.ratio, other.close), (0.0, float("inf"), False))
+
+    def test_answers_of_about_the_same_size_are_close(self):
+        for weights, close in (([0.5, 0.0, 0.0, 0.45], True),    # 1.0 against 0.9
+                               ([0.5, 0.0, 0.0, -0.45], True),   # the sizes are compared, not the signs
+                               ([0.45, 0.0, 0.0, 0.5], True),    # whichever is the larger
+                               ([0.5, 0.0, 0.0, 0.3], False),    # 1.0 against 0.6: 1.67 times
+                               ([0.3, 0.0, 0.0, 0.5], False),    # the outcome moves the column more: a direction, the other one
+                               ([0.04, 0.0, 0.0, 0.04], False),  # 0.08 each: no move either way, so nothing to compare
+                               ([0.0, 0.0, 0.0, 0.0], False)):
+            with self.subTest(weights=weights):
+                self.assertEqual(self.ask(weights).close, close)
+        self.assertIn("(close: no direction)", str(self.ask([0.5, 0.0, 0.0, 0.45])))
+        self.assertTrue(self.ask([0.5, 0.0, 0.0, 0.3], close=2.0).close)       # a stricter rule
+        self.assertTrue(self.ask([0.04, 0.0, 0.0, 0.04], small=0.05).close)    # a lower floor
+        self.assertFalse(self.ask([0.5, 0.0, 0.0, 0.45], close=1.0).close)     # 1 keeps every answer
+
+    def test_several_columns_get_the_answers_of_one_column_each(self):
+        model, frame = DoKernel(LinearWorld([0.5, -0.4, 0.1, 0.45]), device="cpu"), data()
+        table = model.two_ways(frame, outcome="breakdowns")
+        self.assertEqual((list(table.columns), table["column"].tolist()), (["column", "effect_sd", "reverse_sd", "ratio", "close"], ["heat", "load", "age", "noise"]))
+        self.assertEqual((table.attrs["outcome"], table.attrs["push_sd"]), ("breakdowns", 2.0))
+        np.testing.assert_allclose(table["effect_sd"], [1.0, -0.8, 0.2, 0.9], atol=1e-4)  # each column by the weight of its slot
+        np.testing.assert_allclose(table["reverse_sd"], 0.9, atol=1e-4)  # the outcome is in the last slot for each of them
+        self.assertEqual(table["close"].tolist(), [True, True, False, True])  # 1.0, 0.8 and 0.9 against 0.9; 0.2 is 4.5 times smaller
+        for row in table.itertuples(index=False):
+            one = model.two_way(frame, outcome="breakdowns", column=row.column)
+            self.assertEqual((one.effect_sd, one.reverse_sd, one.ratio, one.close), (row.effect_sd, row.reverse_sd, row.ratio, row.close))
+        self.assertEqual(model.two_ways(frame, outcome="breakdowns", asked=["age", "heat"])["column"].tolist(), ["age", "heat"])
+        for asked, complaint in ((["breakdowns"], "not the outcome"), (["nothing"], "must be among the columns"), ([], "no columns")):
+            with self.assertRaisesRegex(ValueError, complaint):
+                model.two_ways(frame, outcome="breakdowns", asked=asked)
+
+    def test_the_same_rows_are_asked_both_ways_and_a_seed_repeats_them(self):
+        model = world()
+        first = model.two_way(data(), outcome="breakdowns", column="age", seed=3, max_rows=40)
+        self.assertEqual(first, model.two_way(data(), outcome="breakdowns", column="age", seed=3, max_rows=40))
+        self.assertEqual({shape[1] for shape in model.model.seen}, {40})  # every pass reads the pool of 40 rows
+
+    def test_what_cannot_be_asked_is_an_error(self):
+        model, frame = world(), data()
+        for options, complaint in (({"column": "breakdowns"}, "not the outcome"), ({"column": "nothing"}, "must be one of the columns"),
+                                   ({"column": "heat", "push_sd": 0.0}, "above 0"), ({"column": "heat", "push_sd": 11.0}, "at most 10"),
+                                   ({"column": "heat", "close": 0.5}, "1 or more")):
+            with self.subTest(options=options):
+                with self.assertRaisesRegex(ValueError, complaint):
+                    model.two_way(frame, outcome="breakdowns", **options)
 
 
 if __name__ == "__main__":
