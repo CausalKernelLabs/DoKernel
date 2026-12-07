@@ -86,7 +86,10 @@ The model answers `#ABSTAIN` when it cannot be asked, and says why:
 - the column is text,
 - the value lies outside the column's data,
 - the table has fewer than 10 usable rows,
-- the value is further from some rows than the model can read.
+- the value is further from some rows than the model can read,
+- the model cannot tell which of the column and the outcome moves the other.
+
+For the last reason the model is asked two questions on the same rows: a push of the column, and the same push of the outcome. If one of the two moves the other, only one answer is a true move. A model that reads only the link between the two columns gives about the same size to both. So when the larger answer is less than 1.5 times the smaller, the sheet does not give an effect. The message shows the two answers. The two answers do not depend on the value that you set, so a column that abstains for this reason abstains for every value, until the outcome or the suppressed columns change. The Influence list uses the same check: such a column shows `#ABSTAIN` there and has no curve. From Python, `DoKernel.two_way()` gives the two answers and the verdict for one column, and `DoKernel.two_ways()` for several.
 
 In a shell, `dok` then exits with code 3, so a script can branch on it. A mistake in the command (an unknown column, a missing value) exits with code 2.
 

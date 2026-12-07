@@ -17,6 +17,7 @@ FILES = "files"
 CURVE_POINTS = 80  # points of each curve sent to the page
 BASELINE_ROWS = 10  # explain(): as MIN_ROWS in dokernel.api, the fewest baseline rows the model can be asked on
 TAIL = 0.002  # the share of the two distributions cut from each end of the curves
+SCORES = 2  # the rules behind the kept influence scores; a file kept under other rules is made again (2: a column whose two answers are close abstains)
 
 
 class Refused(Exception):
@@ -58,6 +59,13 @@ def decimals(values: np.ndarray) -> int:
     return 2
 
 
+def unclear(name: str, outcome: str, push_sd: float, effect_sd: float, reverse_sd: float) -> str:
+    return (
+        f"the model cannot tell if {name} moves {outcome} or {outcome} moves {name}: for a push of {push_sd:g} standard "
+        f"deviations each way, its two answers are close ({abs(effect_sd):.2f} and {abs(reverse_sd):.2f} standard deviations)"
+    )
+
+
 def step(low: float, high: float, places: int) -> float:
     if places == 0 and high - low <= 200:
         return 1.0
@@ -74,6 +82,7 @@ class Session:
         self.lock = threading.RLock()
         self.state = {"file": None, "outcome": None, "suppressed": [], "treatment": None, "value": None}
         self._frame: tuple[str, float, pd.DataFrame] | None = None
+        self._ways: dict[str, object] = {}  # the two answers of model.two_way for a column, kept while the table and the question stay the same
         path = self.folder / STATE
         if path.exists():
             self.state.update(json.loads(path.read_text()))
@@ -255,7 +264,7 @@ class Session:
             frame, outcome = self.frame, self.state["outcome"]
             only = self.cause(key, "scored") if key else None
             names = [c for c in frame.columns if c != outcome and (only is None or c == only)]
-            stamp = [self.state["file"], Path(self.state["file"]).stat().st_mtime, outcome, sorted(self.state["suppressed"]), self.seed]
+            stamp = [self.state["file"], Path(self.state["file"]).stat().st_mtime, outcome, sorted(self.state["suppressed"]), self.seed, SCORES]
             cache = self.folder / CACHE
             scores: dict[str, dict] | None = None
             if cache.exists():
@@ -291,8 +300,14 @@ class Session:
                 scores[str(name)] = {"state": "abstain", "reason": "the column never changes"}
             if asked:
                 table = self.model.effects(kept, outcome=outcome, changes=asked, columns=columns, seed=self.seed)
+                both = self.model.two_ways(kept, outcome=outcome, asked=list(asked), columns=columns, seed=self.seed)  # as `_direction` asks for one column
+                close = {row.column: row for row in both.itertuples(index=False) if row.close}
                 scale = float(kept[outcome].std(ddof=1)) or 1.0
                 for row in table.itertuples(index=False):
+                    if row.column in close:
+                        way = close[row.column]
+                        scores[str(row.column)] = {"state": "abstain", "reason": unclear(row.column, outcome, both.attrs["push_sd"], way.effect_sd, way.reverse_sd)}
+                        continue
                     scores[str(row.column)] = {
                         "state": "ok", "effect": float(row.effect), "spread": float(row.spread),
                         "effect_sd": float(row.effect) / scale, "spread_sd": float(row.spread) / scale,
@@ -363,6 +378,7 @@ class Session:
         if not low <= value <= high:
             raise Abstain(f"{name} = {value:g} is outside the data, which runs from {low:g} to {high:g}")
         try:
+            self._direction(kept, columns, name, quick)
             setting = self.model.set(kept, outcome=outcome, column=name, value=value, columns=columns, seed=self.seed,
                                      repeats=1 if quick else 3, groups=4 if quick else 8, curves=not quick)
             per_row = self._rows(kept, columns, name, value, rows) if rows and not quick else None
@@ -384,6 +400,24 @@ class Session:
             "curves": None if setting.grid is None else curves(setting.grid, setting.before, setting.after),
             "per_row": per_row,
         }
+
+    def _direction(self, kept: pd.DataFrame, columns: list[str], name: str, quick: bool) -> None:
+        """Abstain when the model cannot tell which of the column and the outcome moves the other.
+
+        The model is asked a push of the column and a push of the outcome (`DoKernel.two_way`). Two answers of about
+        the same size are what a reader of the link alone gives, so an effect of the column is then not a safe answer.
+        The two answers do not depend on the value that is set, so they are asked once for a column and kept. A quick
+        answer asks nothing: it abstains only if the last full answer for the column did.
+        """
+        outcome = self.state["outcome"]
+        key = json.dumps([self.state["file"], Path(self.state["file"]).stat().st_mtime, outcome, sorted(self.state["suppressed"]), self.seed, name])
+        if key not in self._ways:
+            if quick:
+                return
+            self._ways[key] = self.model.two_way(kept, outcome=outcome, column=name, columns=columns, seed=self.seed)
+        both = self._ways[key]
+        if both.close:
+            raise Abstain(unclear(name, outcome, both.push_sd, both.effect_sd, both.reverse_sd))
 
     def explain(self, first, last) -> dict:
         """Why is the outcome different in the rows `first` to `last`? All other rows are the baseline.
