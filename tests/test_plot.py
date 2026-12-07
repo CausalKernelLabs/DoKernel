@@ -247,7 +247,77 @@ class ChartTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "three columns at most"):
             plot.compare(pd.DataFrame({"correlation": [1.0], "a": [1.0], "b": [2.0], "c": [3.0]}))
 
-    RIVER = [("Henthorn", "New Jumbles Rock"), ("Hodder Place", "New Jumbles Rock"), ("New Jumbles Rock", "Samlesbury")]
+    def arms(self) -> pd.DataFrame:
+        return pd.DataFrame({"arm": [0.0] * 40 + [1.0] * 60, "visit": [float(k) for k in range(40)] + [100.0 + k for k in range(60)]})
+
+    def rare(self) -> pd.DataFrame:
+        return pd.DataFrame({"arm": [0.0] * 40 + [1.0] * 60, "visit": [100.0 * (k % 10 == 0) for k in range(40)] + [100.0 * (k % 5 == 0) for k in range(60)]})
+
+    def test_trial_draws_a_bar_per_arm_for_the_rows_and_for_each_size_of_group(self):
+        top, _ = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(20, 10), unit="user")
+        self.assertEqual([label.get_text() for label in top.get_yticklabels()], ["1 user per row\n100 rows", "10 users per row\n10 rows", "20 users per row\n5 rows"])
+        self.assertEqual(edges(top), [plot.DIM, plot.OBSERVED] * 3)
+        self.assertEqual(faces(top), [plot.GRID, plot.OBSERVED_FILL] * 3)
+        for bar, (start, end) in zip(top.patches[2:], [(5.25, 33.75), (105.75, 153.25), (10.0, 29.0), (110.5, 148.5)]):
+            self.assertAlmostEqual(bar.get_x(), start)
+            self.assertAlmostEqual(bar.get_x() + bar.get_width(), end)
+        self.assertEqual([float(line.get_xdata()[0]) for line in top.lines], [19.5, 129.5] * 3)
+        self.assertEqual(top.get_xlim(), (5.25 - 18.5, 153.25 + 18.5))
+        self.assertEqual(list(top.texts), [])
+
+    def test_trial_says_so_when_single_rows_are_outside_the_scale_of_the_groups(self):
+        top, _ = plot.trial(self.rare(), treatment="arm", outcome="visit", sizes=(10, 20))
+        self.assertEqual([note.get_text() for note in top.texts], ["every row is 0 or 100, outside this scale"])
+        self.assertEqual([(bar.get_x(), bar.get_width()) for bar in top.patches], [(10.0, 0.0), (20.0, 0.0)] * 2)
+        self.assertEqual(top.get_xlim(), (8.75, 21.25))
+
+    def test_trial_draws_a_mark_per_group_of_the_largest_size_and_the_gap_between_the_arms(self):
+        _, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10, 20), model=(20.0, 124.0))
+        held, treated, model = ([float(x) for x, _ in marks.get_offsets()] for marks in bottom.collections)
+        self.assertEqual((held, treated, model), ([9.5, 29.5], [109.5, 129.5, 149.5], [20.0, 124.0]))
+        self.assertEqual([to_hex(marks.get_edgecolor()[0]).upper() for marks in bottom.collections], [plot.DIM, plot.OBSERVED, plot.INK])
+        self.assertEqual(to_hex(bottom.collections[2].get_facecolor()[0]).upper(), plot.COMPUTED)
+        self.assertEqual([(float(line.get_xdata()[0]), line.get_linestyle()) for line in bottom.lines], [(19.5, "--"), (129.5, "--")])
+        self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["trial: +110", "dokernel: +104"])
+        self.assertEqual([text.get_text() for text in bottom.figure.legends[0].get_texts()], ["held back", "treated", "mean of an arm", "dokernel"])
+        self.assertEqual(bottom.get_title(loc="left"), "20 units per row, zoomed: each mark is one row")
+
+    def test_trial_stacks_groups_with_the_same_mean(self):
+        _, bottom = plot.trial(self.rare(), treatment="arm", outcome="visit", sizes=(10, 20))
+        self.assertEqual([[(float(x), float(y)) for x, y in marks.get_offsets()] for marks in bottom.collections],
+                         [[(10.0, 0.0), (10.0, 1.0)], [(20.0, 0.0), (20.0, 1.0), (20.0, 2.0)]])
+        self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["trial: +10.0"])
+        self.assertEqual([text.get_text() for text in bottom.figure.legends[0].get_texts()], ["held back", "treated", "mean of an arm"])
+
+    def test_trial_takes_names_for_the_arms_a_title_and_a_label(self):
+        top, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10,), arms=("control", "email"), title="An email trial", label="visits")
+        self.assertEqual([text.get_text() for text in top.figure.legends[0].get_texts()][:2], ["control", "email"])
+        self.assertEqual((top.get_xlabel(), bottom.get_xlabel()), ("visits", "visits"))
+        self.assertIn("An email trial", [text.get_text() for text in top.figure.texts])
+        top, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10,))
+        self.assertEqual((top.get_xlabel(), bottom.get_xlabel()), ("visit", "visit"))
+        self.assertIn("What arm does to visit", [text.get_text() for text in top.figure.texts])
+
+    def test_trial_puts_two_charts_on_one_card_with_room_between_them(self):
+        top, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10, 20), model=(20.0, 124.0), title="A trial")
+        figure = top.figure
+        figure.canvas.draw()
+        self.assertGreater(top.xaxis.label.get_window_extent().y0, bottom.title.get_window_extent().y1)
+        self.assertLess(figure.legends[0].get_window_extent().y1, figure.texts[0].get_window_extent().y0)
+        self.assertGreater(figure.legends[0].get_window_extent().y0, top.title.get_window_extent().y1)
+        self.assertEqual(len(figure.artists), 2 + len(plot.brand(plot.LOGO)[0]))
+        self.assertEqual(len(plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10,), logo=False)[0].figure.artists), 2)
+
+    def test_trial_refuses_a_table_it_cannot_draw(self):
+        table = self.arms()
+        with self.assertRaisesRegex(ValueError, "two arms"):
+            plot.trial(table.assign(arm=[0.0, 1.0, 2.0, 3.0] * 25), treatment="arm", outcome="visit", sizes=(10,))
+        with self.assertRaisesRegex(ValueError, "fewer than 50 rows"):
+            plot.trial(table, treatment="arm", outcome="visit", sizes=(10, 50))
+        with self.assertRaisesRegex(ValueError, "each of the two arms"):
+            plot.trial(table, treatment="arm", outcome="visit", sizes=(10,), model=(1.0,))
+
+    RIVER =[("Henthorn", "New Jumbles Rock"), ("Hodder Place", "New Jumbles Rock"), ("New Jumbles Rock", "Samlesbury")]
 
     def boxes(self, axes) -> list:
         return [patch for patch in axes.patches if isinstance(patch, FancyBboxPatch)]

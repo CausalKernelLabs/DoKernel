@@ -8,7 +8,7 @@ from .model import InterventionModel, ModelSettings
 from .preprocessing import contract
 
 # TODO: Make this configurable.
-DEFAULT_REPO = "Causal-Kernel-Labs/DoKernel-v1" 
+DEFAULT_REPO = "Causal-Kernel-Labs/DoKernel-v2"
 WEIGHTS = "model.safetensors"
 CONFIG = "config.json"
 FORMAT = "dokernel"

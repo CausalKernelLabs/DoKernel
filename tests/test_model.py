@@ -81,7 +81,7 @@ class ArchitectureTests(unittest.TestCase):
         shift[:, 1] = 0.9
         for name, model in every_architecture():
             with self.subTest(architecture=name):
-                self.assertEqual(model.any_width, name is Architecture.CELL)
+                self.assertEqual(model.any_width, name is not Architecture.CONVOLUTION)
                 if model.any_width:
                     torch.testing.assert_close(
                         model(x[:, :, :-1], present[:, :-1], y, asked, shift[:, :-1]),
