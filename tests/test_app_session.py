@@ -95,12 +95,31 @@ class InfluenceTests(Case):
         answer = made.influence()
         by_name = {c["name"]: c for c in answer["columns"]}
         self.assertEqual(list(by_name), ["machine", "heat", "load", "age", "site"])
-        for name, weight in WEIGHTS.items():
+        for name in ("heat", "load"):
             self.assertEqual(by_name[name]["state"], "ok")
-            self.assertAlmostEqual(by_name[name]["effect_sd"], weight, delta=0.05)
+            self.assertAlmostEqual(by_name[name]["effect_sd"], WEIGHTS[name], delta=0.05)
         self.assertEqual(by_name["site"]["state"], "abstain")
         self.assertIn("text column", by_name["site"]["reason"])
         json.dumps(answer)
+
+    def test_a_column_whose_two_answers_are_close_abstains_as_do_does(self):
+        made = session(self.folder)  # in this world a push of age and a push of the outcome get the same answer
+        age = {c["name"]: c for c in made.influence()["columns"]}["age"]
+        self.assertEqual(age["state"], "abstain")
+        self.assertNotIn("effect", age)
+        self.assertEqual(age["reason"], made.do("age", 5.0)["abstain"])  # the same two answers, the same words
+        self.assertIn("cannot tell if age moves breakdowns or breakdowns moves age", age["reason"])
+
+    def test_scores_kept_under_older_rules_are_made_again(self):
+        made = session(self.folder)
+        made.influence()
+        cache = made.folder / "influence.json"
+        kept = json.loads(cache.read_text())
+        self.assertEqual(kept["stamp"][-1], 2)
+        kept["stamp"] = kept["stamp"][:-1]  # as a file from before a column could abstain for its two answers
+        kept["scores"]["age"] = {"state": "ok", "effect": 1.0, "spread": 0.0, "effect_sd": 1.0, "spread_sd": 0.0}
+        cache.write_text(json.dumps(kept))
+        self.assertEqual({c["name"]: c["state"] for c in made.influence()["columns"]}["age"], "abstain")
 
     def test_it_is_computed_once_until_something_changes(self):
         made = session(self.folder)
@@ -152,12 +171,29 @@ class DoTests(Case):
 
     def test_a_suppressed_column_is_not_read(self):
         made = session(self.folder)
-        made.suppress("age")
-        self.assertEqual(made.do("heat", 62.0)["columns_read"], ["heat", "load"])
-        answer = made.do("age", 5.0)
+        made.suppress("load")
+        self.assertEqual(made.do("heat", 62.0)["columns_read"], ["heat", "age"])
+        answer = made.do("load", 200.0)
         self.assertTrue(answer["restored"])
         self.assertEqual(answer["columns_read"], ["heat", "load", "age"])
         self.assertEqual(made.state["suppressed"], [])
+
+    def test_two_close_answers_abstain_and_a_quick_answer_follows_the_last_full_one(self):
+        made = session(self.folder)  # in this world a push of age and a push of the outcome get the same answer: 0.1 for each standard deviation
+        self.assertNotIn("abstain", made.do("age", 5.0, quick=True))  # a quick answer asks nothing more of the model
+        answer = made.do("age", 5.0)
+        self.assertIn("cannot tell if age moves breakdowns or breakdowns moves age", answer["abstain"])
+        self.assertIn("(0.20 and 0.20 standard deviations)", answer["abstain"])
+        self.assertNotIn("expected", answer)
+        self.assertIsNone(made.state["treatment"])
+        self.assertIn("cannot tell", made.do("age", 6.0, quick=True)["abstain"])  # as the last full answer for the column
+        passes = made.model.model.calls
+        self.assertIn("cannot tell", made.do("age", 7.0)["abstain"])
+        self.assertEqual(made.model.model.calls, passes)  # the two answers do not depend on the value: they are kept
+        made.suppress("load")  # another set of columns is another question: it is asked again
+        made.do("age", 7.0)
+        self.assertGreater(made.model.model.calls, passes)
+        self.assertNotIn("abstain", made.do("heat", 62.0))  # 1.6 against the outcome's 0.8: not close
 
     def test_rows_with_gaps_are_left_out_and_counted(self):
         frame = plant()
