@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import re
 import struct
 import zlib
@@ -18,6 +19,7 @@ UP, UP_TEXT, UP_FILL = "#F06A4F", "#B5361F", 0.28  # raises the outcome: line, t
 DOWN, DOWN_TEXT, DOWN_FILL = "#0A7C7C", "#0A6E6E", 0.25  # lowers the outcome
 OBSERVED, OBSERVED_FILL = "#D6257F", "#FFD3E6"  # the outcome as measured
 COMPUTED, COMPUTED_FILL = "#6A3DE8", 0.22  # a value the model computed
+OK = "#19B38A"  # an answer that agrees with what was measured
 PX = 1 / 96  # the tokens are in CSS pixels; a figure is in inches
 LINE, RADIUS, DROP = 1.5 * PX, 8 * PX, 3 * PX  # the ink outline, the corner and the hard shadow of a card
 EDGE, HEAD, KEY = 0.27, 0.42, 0.3  # inches: the padding inside a card, the title line, the line of the legend
@@ -29,6 +31,8 @@ BOX, PAD, GAP = 0.3, 0.13, 0.5  # inches, in a graph: the height of a column's b
 DASH, BEND, RISE = (0, (4, 2.6)), 0.3, 0.3  # an arrow the graph does not have: its dashes, its bend as a share of its length, and the most it rises, in inches
 LOGO, MARK = "dokernel.svg", "mark.svg"  # the mark with the name, and the mark alone for a chart whose title leaves no room
 LOGO_HEIGHT, LOGO_GAP = 21 * PX, 14 * PX  # the logo in the head of a card, and the least room between it and the title
+SHAPES = ("o", "s", "^", "D", "v")  # the marks of the groups in a chart of the model against a measurement
+RING, MARKS = 4.4, (OK, UP)  # a graph on a circle: its height in inches, and the colours of its two groups of marked arrows
 MINUS = "−"
 
 _fonts: dict[str, str] | None = None
@@ -228,7 +232,7 @@ def _card(figure, axes, title: str, legend: bool, logo: bool, key: float = 1.0, 
     head = figure.text(left, top, title, ha="left", va="top", family=fonts()["title"], size=12.5, weight=700, color=INK)
     if legend:
         figure.legend(*axes.get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(left, 1 - (EDGE + HEAD - 0.06) / height),
-                      ncols=4, borderpad=0, borderaxespad=0, handlelength=key, handleheight=1.0, handletextpad=0.5, columnspacing=1.5)
+                      ncols=6, borderpad=0, borderaxespad=0, handlelength=key, handleheight=1.0, handletextpad=0.5, columnspacing=1.5)
     figure.patch.set_visible(False)
     shape = f"round,pad=0,rounding_size={RADIUS}"
     for lift, fill, order in ((0.0, INK, -3), (DROP, PAPER, -2)):
@@ -378,6 +382,39 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
     return top, bottom
 
 
+def match(table: pd.DataFrame, *, measured: str = "measured", model: str = "dokernel", group: str | None = None,
+          title: str | None = None, label: str | None = None, logo: bool = True):
+    """The model's answers against measurements, a mark for each row of the table. Returns the axes.
+
+    The measurement is read along the bottom and the model's answer up the side, on the same scale. A mark on the dashed
+    line is an answer equal to its measurement; the further a mark is from the line, the further the answer is off.
+    `measured` and `model` name the two columns. `group` names a column that gives each mark its shape, five shapes at
+    most, with a legend. `label` says what the numbers are. `logo=False` leaves the DoKernel logo off the chart."""
+    across, up = table[measured].astype(float), table[model].astype(float)
+    kinds = [None] if group is None else list(dict.fromkeys(table[group]))
+    if len(kinds) > len(SHAPES):
+        raise ValueError(f"match() has {len(SHAPES)} shapes of mark, and {group!r} holds {len(kinds)} groups")
+    least, most = min(across.min(), up.min(), 0.0), max(across.max(), up.max(), 0.0)
+    room = 0.08 * (most - least) or 1.0
+    low, high = least - room, most + room
+    with _themed():
+        figure, axes = _matplotlib().pyplot.subplots(figsize=(7, 5.9))
+        for shape, kind in zip(SHAPES, kinds):
+            rows = slice(None) if kind is None else (table[group] == kind).to_numpy()
+            axes.scatter(across[rows], up[rows], marker=shape, s=44, facecolor=tint(COMPUTED, COMPUTED_FILL), edgecolor=COMPUTED, linewidth=1.3,
+                         label=None if kind is None else str(kind), zorder=3)
+        axes.plot([low, high], [low, high], color=INK, linewidth=1, linestyle="--", label="exact match")
+        axes.axhline(0, color=INK, linewidth=0.75)
+        axes.axvline(0, color=INK, linewidth=0.75)
+        axes.set(xlim=(low, high), ylim=(low, high), aspect="equal",
+                 xlabel=f"{measured}: {label}" if label else str(measured), ylabel=f"{model}: {label}" if label else str(model))
+        axes.tick_params(axis="y", labelsize=9, colors=INK_3, pad=6)
+        axes.grid(True)
+        axes.set_axisbelow(True)
+        _card(figure, axes, title or "The model against the measurement", legend=True, logo=logo, key=1.6)
+    return axes
+
+
 def _pairs(arrows) -> list[tuple]:
     if isinstance(arrows, pd.DataFrame):
         return [(cause, effect) for cause in arrows.index for effect in arrows.columns if arrows.loc[cause, effect]]
@@ -388,7 +425,7 @@ def layers(arrows) -> list[list]:
     """The columns of a causal graph from left to right, as layers: a column sits one layer after the last of its causes.
     Inside a layer the columns are ordered to keep the arrows from crossing more than they must.
 
-    `arrows` is a list of (cause, effect) pairs, or a square table in which a row is a cause of every column where it
+    `arrows` is a list of (cause, effect) pairs, or a table in which a row is a cause of every column where it
     holds something other than zero."""
     pairs = _pairs(arrows)
     names = list(dict.fromkeys(name for pair in pairs for name in pair))
@@ -413,7 +450,7 @@ def layers(arrows) -> list[list]:
 def graph(arrows, *, title: str | None = None, outcome=None, marked=(), mark: str | None = None, logo: bool = True):
     """A causal graph: a box for each column and an arrow from each cause to its effect, causes at the left. Returns the axes.
 
-    `arrows` is a list of (cause, effect) pairs, or a square table in which a row is a cause of every column where it
+    `arrows` is a list of (cause, effect) pairs, or a table in which a row is a cause of every column where it
     holds something other than zero. The graph is yours to give: it is what is known about the table, not something the
     model works out. `outcome` names a column to fill in the colour of a measurement.
 
@@ -464,4 +501,62 @@ def graph(arrows, *, title: str | None = None, outcome=None, marked=(), mark: st
                 color=COMPUTED if found else INK, linewidth=1.8 if found else 1.0, linestyle=DASH if lacking else "-",
                 zorder=1.5 if found else 1, clip_on=False,
             ))
+    return axes
+
+
+def circle(arrows, *, marked=None, title: str | None = None, logo: bool = True):
+    """A causal graph with its columns on a circle: a dot for each column and an arrow from each cause to its effect.
+    Returns the axes.
+
+    `arrows` is a list of (cause, effect) pairs, or a table in which a row is a cause of every column where it holds
+    something other than zero. The columns go round the circle clockwise from the top, in the order given: for a
+    table, its rows and then its columns. The arrows of the graph are thin, dashed and grey.
+
+    `marked` maps a name to a list of arrows, which are drawn thick and in colour, with the name in the legend: the
+    first group in green, the second in coral. It is for what a model got right and what it got wrong, two groups at
+    most. A marked arrow need not be in the graph. `logo=False` leaves the DoKernel logo off the chart."""
+    from matplotlib.patches import FancyArrowPatch
+
+    known = list(dict.fromkeys(_pairs(arrows)))
+    names = [*arrows.index, *arrows.columns] if isinstance(arrows, pd.DataFrame) else [name for pair in known for name in pair]
+    names = list(dict.fromkeys(names))
+    if not known:
+        raise ValueError("a graph needs at least one arrow")
+    groups = {str(name): list(dict.fromkeys(_pairs(pairs))) for name, pairs in (marked or {}).items()}
+    if len(groups) > len(MARKS):
+        raise ValueError(f"circle() has {len(MARKS)} colours for marked arrows, and {len(groups)} groups were given")
+    coloured = [pair for pairs in groups.values() for pair in pairs]
+    unknown = [name for pair in coloured for name in pair if name not in names]
+    if unknown:
+        raise ValueError("a marked arrow joins columns of the graph, and these are not in it: " + ", ".join(str(name) for name in dict.fromkeys(unknown)))
+    if any(cause == effect for cause, effect in known + coloured):
+        raise ValueError("an arrow joins two columns, not a column and itself")
+    plain = [pair for pair in known if pair not in coloured]
+    with _themed():
+        figure, axes = _figure(1, RING, legend=bool(groups))
+        axes.axis("off")
+        if groups and plain:
+            axes.plot([], [], color=DIM, linewidth=1.0, linestyle=DASH, label="an arrow of the graph")
+        for name, colour in zip(groups, MARKS):
+            axes.plot([], [], color=colour, linewidth=2.2, label=name)
+        _card(figure, axes, title or "What causes what", legend=bool(groups), logo=logo, key=2.4)
+        wide, tall = figure.get_size_inches() * axes.get_position().size
+        axes.set_xlim(0, wide)
+        axes.set_ylim(0, tall)
+        radius, place = tall / 2 - 0.34, {}
+        for k, name in enumerate(names):
+            turn = math.pi / 2 - 2 * math.pi * k / len(names)
+            across, up = math.cos(turn), math.sin(turn)
+            place[name] = (wide / 2 + radius * across, tall / 2 + radius * up)
+            side = "center" if abs(across) < 0.2 else "left" if across > 0 else "right"
+            axes.text(wide / 2 + (radius + 0.14) * across, tall / 2 + (radius + 0.14) * up, str(name), ha=side,
+                      va="center" if side != "center" else "bottom" if up > 0 else "top", size=10, color=INK, zorder=4)
+        axes.scatter(*zip(*place.values()), s=52, color=DIM, zorder=3, clip_on=False)
+        styles = [(plain, DIM, 1.0, DASH, 8, 1)] + [(pairs, colour, 2.2, "-", 12, 2) for pairs, colour in zip(groups.values(), MARKS)]
+        for pairs, colour, width, dashes, head, order in styles:
+            for cause, effect in pairs:
+                axes.add_patch(FancyArrowPatch(
+                    place[cause], place[effect], shrinkA=5, shrinkB=6, arrowstyle="-|>,head_length=0.55,head_width=0.24", mutation_scale=head,
+                    color=colour, linewidth=width, linestyle=dashes, zorder=order, clip_on=False,
+                ))
     return axes
