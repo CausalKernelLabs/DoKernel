@@ -15,6 +15,8 @@ from .preprocessing import Table, table
 MIN_ROWS = 10  # fewer rows than this leave too little evidence to ask anything of
 PUSHES = (-2.0, -1.0, -0.5, 0.5, 1.0, 2.0)  # attribute(): the pushes tried on every column, in its standard deviations
 GROUPS = 8  # set(): the asked rows are pushed in this many groups along the values of the column
+CLOSE = 1.5  # two_way(): the two answers are close when the larger is less than this many times the smaller
+SMALL = 0.1  # two_way(): a larger answer below this, in standard deviations, is no move either way, so the two are not compared
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,24 @@ class Setting:
         return (
             f"do({self.column} = {self.value:g}) moves {self.outcome} by {self.effect:+.4g} "
             f"(±{self.spread:.2g} across repeats), from {self.baseline:.4g}"
+        )
+
+
+@dataclass(frozen=True)
+class TwoWay:
+    outcome: str
+    column: str
+    push_sd: float  # the size of each push, in the standard deviations of the pushed column
+    effect_sd: float  # the column is pushed: the predicted move of the outcome, in its standard deviations
+    reverse_sd: float  # the outcome is pushed: the predicted move of the column, in its standard deviations
+    ratio: float  # the larger of the two sizes divided by the smaller; inf when the smaller is zero
+    close: bool  # the two answers are about the same size: the model cannot tell which column moves the other
+
+    def __str__(self) -> str:
+        verdict = "close: no direction" if self.close else "not close"
+        return (
+            f"a push of {self.push_sd:g} sd: {self.column} moves {self.outcome} by {self.effect_sd:+.3g} sd, "
+            f"{self.outcome} moves {self.column} by {self.reverse_sd:+.3g} sd ({verdict})"
         )
 
 
@@ -264,6 +284,102 @@ class DoKernel:
             "clipped": probe.clipped,
         })
         result.attrs.update(outcome=outcome, baseline=float(probe.baselines.mean()), rows=probe.rows)
+        return result
+
+    def two_way(
+        self,
+        data: pd.DataFrame,
+        *,
+        outcome: str,
+        column: str,
+        push_sd: float = 2.0,
+        close: float = CLOSE,
+        small: float = SMALL,
+        columns: list[str] | None = None,
+        repeats: int = 3,
+        seed: int = 0,
+        max_rows: int = 512,
+        hide: float = 0.2,
+        batch_size: int = 4,
+    ) -> TwoWay:
+        """Can the model tell which of two columns moves the other?
+
+        The model is asked two questions on the same rows. First the column is
+        pushed and the outcome is read. Then the outcome is pushed and the
+        column is read. Each push is `push_sd` standard deviations of the
+        pushed column, and each answer is half of the answer to the push up
+        minus the answer to the push down, in standard deviations of the
+        column that is read.
+
+        In a table where one of the two moves the other, only one of the two
+        answers is a true move. A model that reads only the link between the
+        two columns gives about the same size to both. So when the larger
+        answer is less than `close` times the smaller, the answers are close
+        and the model cannot tell the direction: an effect of the column on
+        the outcome is then not a safe answer. Two answers that are both
+        below `small` are no move either way and are not called close.
+        """
+        chosen = self._columns(data, outcome, columns)
+        if column not in chosen or column == outcome:
+            raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
+        row = self.two_ways(data, outcome=outcome, asked=[column], push_sd=push_sd, close=close, small=small, columns=columns,
+                            repeats=repeats, seed=seed, max_rows=max_rows, hide=hide, batch_size=batch_size).iloc[0]
+        return TwoWay(outcome=outcome, column=column, push_sd=float(push_sd), effect_sd=float(row["effect_sd"]), reverse_sd=float(row["reverse_sd"]),
+                      ratio=float(row["ratio"]), close=bool(row["close"]))
+
+    def two_ways(
+        self,
+        data: pd.DataFrame,
+        *,
+        outcome: str,
+        asked: list[str] | None = None,
+        push_sd: float = 2.0,
+        close: float = CLOSE,
+        small: float = SMALL,
+        columns: list[str] | None = None,
+        repeats: int = 3,
+        seed: int = 0,
+        max_rows: int = 512,
+        hide: float = 0.2,
+        batch_size: int = 4,
+    ) -> pd.DataFrame:
+        """`two_way()` for several columns: one row per column of `asked` (default: every column but the outcome).
+
+            effect_sd    the column is pushed: the predicted move of the outcome, in its standard deviations
+            reverse_sd   the outcome is pushed: the predicted move of the column, in its standard deviations
+            ratio        the larger of the two sizes divided by the smaller; inf when the smaller is zero
+            close        the two answers are about the same size: the model cannot tell which column moves the other
+
+        The pushes of the columns are asked together, of one table with the outcome hidden. The push of the outcome
+        needs each column hidden in its turn, so it is one more table for each column.
+        """
+        chosen = self._columns(data, outcome, columns)
+        names = [name for name in chosen if name != outcome] if asked is None else list(asked)
+        bad = [name for name in names if name not in chosen or name == outcome]
+        if bad:
+            raise ValueError(f"columns to ask must be among the columns and not the outcome: {bad}")
+        if not names:
+            raise ValueError("no columns were given")
+        size = float(push_sd)
+        if not 0 < size <= self.bound:
+            raise ValueError(f"the push must be above 0 and at most {self.bound:g} standard deviations")
+        if float(close) < 1:
+            raise ValueError("close is a ratio of the larger answer to the smaller, so it is 1 or more")
+
+        def halves(read: str, pushed: list[str]) -> np.ndarray:  # for each pushed column: half of the answer to the push up minus the answer to the push down
+            probe = self._probe(data, chosen, read, [(name, sign * size) for name in pushed for sign in (1.0, -1.0)], in_sd=True, clip=False,
+                                repeats=repeats, seed=seed, max_rows=max_rows, hide=hide, batch_size=batch_size)
+            moves = probe.moves_sd.mean(axis=0)
+            return (moves[0::2] - moves[1::2]) / 2
+
+        effect = halves(outcome, names)
+        reverse = np.array([halves(name, [outcome])[0] for name in names])
+        larger, smaller = np.maximum(np.abs(effect), np.abs(reverse)), np.minimum(np.abs(effect), np.abs(reverse))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = np.where(smaller > 0, larger / smaller, np.inf)
+        result = pd.DataFrame({"column": names, "effect_sd": effect, "reverse_sd": reverse, "ratio": ratio,
+                               "close": (larger >= float(small)) & (larger < float(close) * smaller)})
+        result.attrs.update(outcome=outcome, push_sd=size)
         return result
 
     def attribute(

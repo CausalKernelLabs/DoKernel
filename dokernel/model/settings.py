@@ -20,6 +20,7 @@ class ModelSettings:
     bound: float = CLIP_Z
     dropout: float = 0.0
     kernel: int = 3  # convolution architecture: its window over the grid, odd
+    causal_width: int | None = None  # causal architecture: the size of the causal head's own query and key; default: a head's share, width / heads
 
     def __post_init__(self) -> None:
         # A settings file names the architecture as text; an unknown name is a ValueError.
@@ -38,6 +39,11 @@ class ModelSettings:
             raise ValueError("dropout must lie in [0, 1)")
         if self.kernel < 1 or self.kernel % 2 == 0:
             raise ValueError("kernel must be a positive odd integer")
+        if self.causal_width is not None:
+            if self.causal_width < 1:
+                raise ValueError("causal_width must be positive")
+            if self.architecture != Architecture.CAUSAL:  # the setting would do nothing and say nothing
+                raise ValueError(f'causal_width is for the "causal" architecture, not "{self.architecture}"')
 
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any]) -> ModelSettings:
@@ -50,4 +56,6 @@ class ModelSettings:
     def to_mapping(self) -> dict[str, Any]:
         values = asdict(self)
         values["architecture"] = self.architecture.value
+        if self.causal_width is None:  # written only when set, so the settings of every other model read as they did before it existed
+            del values["causal_width"]
         return values

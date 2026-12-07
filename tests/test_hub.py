@@ -53,6 +53,18 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(config["preprocessing"], contract.describe())
         self.assertEqual(config["model_version"], "9.99")
 
+    def test_a_causal_model_with_its_own_width_loads_back_and_answers_the_same(self):
+        torch.manual_seed(3)
+        settings = ModelSettings(architecture=Architecture.CAUSAL, width=16, layers=2, heads=2, feedforward=24, bins=41, bound=10.0, causal_width=12)
+        original = InterventionModel(7, settings).eval()
+        with tempfile.TemporaryDirectory() as folder:
+            hub.save(original, folder, model_version="9.99")
+            self.assertEqual(json.loads((Path(folder) / "config.json").read_text())["model"]["causal_width"], 12)
+            loaded = hub.load(folder)
+        self.assertEqual(loaded.settings, settings)
+        with torch.no_grad():
+            self.assertTrue(torch.equal(loaded(*question()), original(*question())))
+
     def test_weights_made_for_another_contract_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             hub.save(small(), folder, model_version="9.99")
