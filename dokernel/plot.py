@@ -268,7 +268,7 @@ def effects(table: pd.DataFrame, *, title: str | None = None, label: str | None 
 def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None = None, logo: bool = True, neutral: str = "correlation"):
     """Up to three columns as bars, a group per row. Returns the axes.
 
-    The colour says what a column is. The column called `model` or `predicted` (if there is none, the last one) is drawn
+    The colour says what a column is. The column called `model`, `predicted` or `dokernel` (if there is none, the last one) is drawn
     in the colour of the model's answers. The column named by `neutral`, by default one called `correlation`, is drawn in
     grey: it is for what the raw table alone would suggest. Any other column is drawn in the colour of a measurement.
     `logo=False` leaves the DoKernel logo off the chart."""
@@ -276,7 +276,7 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
     others = [name for name in names if name != neutral]
     if not names or len(others) > 2 or len(names) > 3:
         raise ValueError(f"compare() draws a measurement, the model's answer and, in grey, a column called {neutral!r}: three columns at most")
-    model = next((name for name in others if str(name).lower() in ("model", "predicted")), others[-1] if len(others) == 2 else None)
+    model = next((name for name in others if str(name).lower() in ("model", "predicted", "dokernel")), others[-1] if len(others) == 2 else None)
     kinds = {neutral: (DIM, GRID), model: (COMPUTED, tint(COMPUTED, COMPUTED_FILL))}
     styles = [kinds.get(name, (OBSERVED, OBSERVED_FILL)) for name in names]
     thickness = 0.76 / len(table.columns)
@@ -336,6 +336,8 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
     edges = [edge for row in bands[1:] for band in row for edge in band]
     room = 0.125 * (max(edges) - min(edges)) or 1.0
     low, high = min(edges) - room, max(edges) + room  # the scale of the top chart is that of the groups
+    beyond = 0.02 * (high - low)  # and it ends close to where the outcome ends: a rate has no room below zero
+    low, high = max(low, table[outcome].min() - beyond), min(high, table[outcome].max() + beyond)
     with _themed():
         figure, (top, bottom) = _matplotlib().pyplot.subplots(2, 1, figsize=(7, 0.5 * len(rows) + 5.0), height_ratios=[0.5 * len(rows), 2.0])
         for row, ((_, parts), found) in enumerate(zip(rows, bands)):
