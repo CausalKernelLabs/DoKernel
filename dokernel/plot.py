@@ -20,6 +20,7 @@ DOWN, DOWN_TEXT, DOWN_FILL = "#0A7C7C", "#0A6E6E", 0.25  # lowers the outcome
 OBSERVED, OBSERVED_FILL = "#D6257F", "#FFD3E6"  # the outcome as measured
 COMPUTED, COMPUTED_FILL = "#6A3DE8", 0.22  # a value the model computed
 OK = "#19B38A"  # an answer that agrees with what was measured
+ZERO = "#8D92B0"  # an answer of nothing, or one that takes no side
 PX = 1 / 96  # the tokens are in CSS pixels; a figure is in inches
 LINE, RADIUS, DROP = 1.5 * PX, 8 * PX, 3 * PX  # the ink outline, the corner and the hard shadow of a card
 EDGE, HEAD, KEY = 0.27, 0.42, 0.3  # inches: the padding inside a card, the title line, the line of the legend
@@ -33,6 +34,7 @@ LOGO, MARK = "dokernel.svg", "mark.svg"  # the mark with the name, and the mark 
 LOGO_HEIGHT, LOGO_GAP = 21 * PX, 14 * PX  # the logo in the head of a card, and the least room between it and the title
 SHAPES = ("o", "s", "^", "D", "v")  # the marks of the groups in a chart of the model against a measurement
 RING, MARKS = 4.4, (OK, UP)  # a graph on a circle: its height in inches, and the colours of its two groups of marked arrows
+SHADES = (OK, ZERO, UP)  # the colours of the groups of thin bars: right, open, wrong
 MINUS = "−"
 
 _fonts: dict[str, str] | None = None
@@ -285,7 +287,8 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
     styles = [kinds.get(name, (OBSERVED, OBSERVED_FILL)) for name in names]
     thickness = 0.76 / len(table.columns)
     with _themed():
-        figure, axes = _figure(len(table), 0.56 if len(names) < 3 else 0.74, legend=True)
+        row = (0.56 if len(names) < 3 else 0.74) * (0.62 if len(table) > 12 else 1.0)  # a long table gets thinner rows
+        figure, axes = _figure(len(table), row, legend=True)
         for k, (name, (line, fill)) in enumerate(zip(names, styles)):
             places = [row + (k - (len(table.columns) - 1) / 2) * thickness for row in range(len(table))]
             axes.barh(places, table[name].astype(float), height=thickness * 0.86, facecolor=fill, edgecolor=line, linewidth=1.3, label=str(name))
@@ -295,7 +298,7 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
         axes.set_axisbelow(True)
         axes.axvline(0, color=INK, linewidth=0.75)
         axes.xaxis.set_major_formatter(lambda value, _: (f"{value:,.0f}" if float(value).is_integer() else f"{value:,g}").replace("-", MINUS))
-        axes.margins(x=0.06, y=0.06)
+        axes.margins(x=0.06, y=min(0.06, 0.6 / len(table)))  # a long table keeps half a row of room, not a share of its length
         if label:
             axes.set_xlabel(label)
         _card(figure, axes, title or "Measured and computed", legend=True, logo=logo)
@@ -383,13 +386,16 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
 
 
 def match(table: pd.DataFrame, *, measured: str = "measured", model: str = "dokernel", group: str | None = None,
-          title: str | None = None, label: str | None = None, logo: bool = True):
+          line: str = "exact match", title: str | None = None, label: str | None = None, logo: bool = True):
     """The model's answers against measurements, a mark for each row of the table. Returns the axes.
 
     The measurement is read along the bottom and the model's answer up the side, on the same scale. A mark on the dashed
     line is an answer equal to its measurement; the further a mark is from the line, the further the answer is off.
     `measured` and `model` name the two columns. `group` names a column that gives each mark its shape, five shapes at
-    most, with a legend. `label` says what the numbers are. `logo=False` leaves the DoKernel logo off the chart."""
+    most, with a legend. `label` says what the numbers are. `logo=False` leaves the DoKernel logo off the chart.
+
+    Any two columns can be put against each other this way, for example two answers of the model to two questions; `line`
+    then says in the legend what the dashed line stands for."""
     across, up = table[measured].astype(float), table[model].astype(float)
     kinds = [None] if group is None else list(dict.fromkeys(table[group]))
     if len(kinds) > len(SHAPES):
@@ -403,7 +409,7 @@ def match(table: pd.DataFrame, *, measured: str = "measured", model: str = "doke
             rows = slice(None) if kind is None else (table[group] == kind).to_numpy()
             axes.scatter(across[rows], up[rows], marker=shape, s=44, facecolor=tint(COMPUTED, COMPUTED_FILL), edgecolor=COMPUTED, linewidth=1.3,
                          label=None if kind is None else str(kind), zorder=3)
-        axes.plot([low, high], [low, high], color=INK, linewidth=1, linestyle="--", label="exact match")
+        axes.plot([low, high], [low, high], color=INK, linewidth=1, linestyle="--", label=line)
         axes.axhline(0, color=INK, linewidth=0.75)
         axes.axvline(0, color=INK, linewidth=0.75)
         axes.set(xlim=(low, high), ylim=(low, high), aspect="equal",
@@ -412,6 +418,50 @@ def match(table: pd.DataFrame, *, measured: str = "measured", model: str = "doke
         axes.grid(True)
         axes.set_axisbelow(True)
         _card(figure, axes, title or "The model against the measurement", legend=True, logo=logo, key=1.6)
+    return axes
+
+
+def bars(table: pd.DataFrame, *, value: str, group: str | None = None, order=None, width: str | None = None, lines=(),
+         rows: str | None = None, title: str | None = None, label: str | None = None, logo: bool = True):
+    """One thin upright bar for each row of the table, in the order of the table. Returns the axes.
+
+    It is for a hundred rows or so, where a row has no room for a name. `value` names the column of the heights.
+    `group` names a column that colours the bars and goes in the legend: the first group in green, the second in grey
+    and the third in coral, so it is for what a model got right, what is open and what it got wrong. `order` lists
+    the groups in that order; without it, it is the order in which they first appear. `width` names a column that gives each
+    bar its width, for rows that do not count the same; a group then takes the share of the chart that it has of the
+    total. `lines` are heights at which a dashed line is drawn across. `label` says what a height is, and `rows` what the bars are and how
+    they are ordered. `logo=False` leaves the DoKernel logo off the chart."""
+    heights = table[value].astype(float).to_numpy()
+    wide = table[width].astype(float).to_numpy() if width else heights * 0 + 1.0
+    wide = wide / wide.mean()
+    middle = wide.cumsum() - wide / 2 - 0.5
+    kinds = [None] if group is None else list(dict.fromkeys([*(order if order is not None else ()), *table[group]]))
+    if len(kinds) > len(SHADES):
+        raise ValueError(f"bars() has {len(SHADES)} colours, and {group!r} holds {len(kinds)} groups")
+    with _themed():
+        figure, axes = _figure(1, 3.0, legend=group is not None)
+        for colour, kind in zip(SHADES, kinds):
+            chosen = [k for k in range(len(table)) if kind is None or table[group].iloc[k] == kind]
+            if not chosen:
+                continue
+            axes.bar(middle[chosen], heights[chosen], width=0.8 * wide[chosen], color=COMPUTED if kind is None else colour, linewidth=0,
+                     label=None if kind is None else str(kind))
+        for height in lines:
+            axes.axhline(height, color=INK_3, linewidth=0.9, linestyle=DASH)
+        axes.axhline(0, color=INK, linewidth=0.75)
+        axes.spines["bottom"].set_visible(False)
+        axes.set_xticks([])
+        axes.set_xlim(-0.8, len(table) - 0.2)
+        axes.tick_params(axis="y", labelsize=9, colors=INK_3, pad=6)
+        axes.grid(axis="y")
+        axes.set_axisbelow(True)
+        axes.margins(y=0.08)
+        if rows:
+            axes.set_xlabel(rows)
+        if label:
+            axes.set_ylabel(label)
+        _card(figure, axes, title or str(value), legend=group is not None, logo=logo)
     return axes
 
 
