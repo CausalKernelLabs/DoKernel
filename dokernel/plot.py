@@ -313,7 +313,7 @@ def _gap(axes, start: float, end: float, height: float, name: str, colour: str, 
 
 
 def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, sizes=(100, 1_000, 10_000), arms=("held back", "treated"),
-          unit: str = "unit", title: str | None = None, label: str | None = None, logo: bool = True):
+          unit: str = "unit", source: str = "trial", title: str | None = None, label: str | None = None, logo: bool = True):
     """A trial with two arms, from a table with one row per unit, as two charts on one card. Returns the two axes.
 
     The top chart shows why rows are put into groups. For the rows as they are and for each of `sizes`, a bar covers the
@@ -324,7 +324,8 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
 
     `model` is the model's answer for the two arms, the arm with the lower treatment value first: for each arm, the
     `baseline + effect` of `DoKernel.set()`. `arms` names the two arms in the same order and `unit` says what a row is.
-    `logo=False` leaves the DoKernel logo off the chart."""
+    `source` is the word the chart writes before the distance between the two means: give another word when the two
+    arms do not come from a trial. `logo=False` leaves the DoKernel logo off the chart."""
     table = table[[treatment, outcome]].dropna().astype(float)
     if table[treatment].nunique() != 2:
         raise ValueError(f"trial() compares two arms, and {treatment!r} holds {table[treatment].nunique()} values")
@@ -373,7 +374,7 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
             bottom.scatter(part, level.reindex(part.index), marker=mark, s=30, facecolor=fill, edgecolor=line, linewidth=1, label=str(name))
             bottom.axvline(part.mean(), color=INK, linewidth=1, linestyle="--", label="mean of an arm" if part is parts[-1] else None)
         above = level.max() + 1.5
-        _gap(bottom, parts[0].mean(), parts[1].mean(), above, "trial", INK)
+        _gap(bottom, parts[0].mean(), parts[1].mean(), above, source, INK)
         if answers is not None:
             bottom.scatter(answers, [-2, -2], marker="o", s=90, facecolor=COMPUTED, edgecolor=INK, zorder=4, label="dokernel")
             _gap(bottom, *answers, -2, "dokernel", COMPUTED, below=True)

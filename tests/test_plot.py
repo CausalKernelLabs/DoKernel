@@ -313,6 +313,12 @@ class ChartTests(unittest.TestCase):
         self.assertEqual((top.get_xlabel(), bottom.get_xlabel()), ("visit", "visit"))
         self.assertIn("What arm does to visit", [text.get_text() for text in top.figure.texts])
 
+    def test_trial_writes_the_source_of_the_two_arms_before_the_distance_between_them(self):
+        _, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", model=(101.0, 205.0), sizes=(10, 20), source="pairs")
+        self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["pairs: +110", "dokernel: +104"])
+        _, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10, 20))
+        self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["trial: +110"])
+
     def test_trial_puts_two_charts_on_one_card_with_room_between_them(self):
         top, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10, 20), model=(20.0, 124.0), title="A trial")
         figure = top.figure
