@@ -53,7 +53,7 @@ def edges(axes) -> list[str]:
 class TokenTests(unittest.TestCase):
     def test_the_colours_are_the_tokens(self):
         named = {"ink": plot.INK, "ink-3": plot.INK_3, "dim": plot.DIM, "paper": plot.PAPER, "grid": plot.GRID, "up": plot.UP, "up-t": plot.UP_TEXT,
-                 "down": plot.DOWN, "down-t": plot.DOWN_TEXT, "y": plot.OBSERVED, "y-fill": plot.OBSERVED_FILL, "fx": plot.COMPUTED}
+                 "down": plot.DOWN, "down-t": plot.DOWN_TEXT, "y": plot.OBSERVED, "y-fill": plot.OBSERVED_FILL, "fx": plot.COMPUTED, "ok": plot.OK, "zero": plot.ZERO}
         for name, value in named.items():
             with self.subTest(token=name):
                 self.assertEqual(value, COLOURS[name])
@@ -232,6 +232,12 @@ class ChartTests(unittest.TestCase):
         axes = plot.compare(pd.DataFrame({"correlation": [3.0], "model": [2.0]}, index=["a"]))
         self.assertEqual(edges(axes), [plot.DIM, plot.COMPUTED])
 
+    def test_compare_knows_the_model_by_the_name_dokernel(self):
+        axes = plot.compare(pd.DataFrame({"correlation": [3.0], "dokernel": [2.0]}, index=["a"]))
+        self.assertEqual(edges(axes), [plot.DIM, plot.COMPUTED])
+        axes = plot.compare(pd.DataFrame({"dokernel": [2.0], "trial": [1.0]}, index=["a"]))
+        self.assertEqual(edges(axes), [plot.COMPUTED, plot.OBSERVED])
+
     def test_compare_takes_another_name_for_the_grey_column(self):
         axes = plot.compare(pd.DataFrame({"plain": [3.0], "model": [2.0], "trial": [1.0]}, index=["a"]), neutral="plain")
         self.assertEqual(edges(axes), [plot.DIM, plot.COMPUTED, plot.OBSERVED])
@@ -240,6 +246,15 @@ class ChartTests(unittest.TestCase):
         two = plot.compare(pd.DataFrame({"model": [2.0], "truth": [1.0]}, index=["a"])).figure.get_size_inches()[1]
         three = plot.compare(pd.DataFrame({"correlation": [3.0], "model": [2.0], "truth": [1.0]}, index=["a"])).figure.get_size_inches()[1]
         self.assertGreater(three, two)
+
+    def test_a_long_table_gets_thinner_rows(self):
+        short = plot.compare(pd.DataFrame({"measured": [1.0] * 12, "dokernel": [2.0] * 12})).figure.get_size_inches()[1]
+        long = plot.compare(pd.DataFrame({"measured": [1.0] * 24, "dokernel": [2.0] * 24})).figure.get_size_inches()[1]
+        self.assertLess(long, 1.5 * short)
+        self.assertGreater(long, short)
+        axes = plot.compare(pd.DataFrame({"measured": [1.0] * 100, "dokernel": [2.0] * 100}))
+        first, last = sorted(axes.get_ylim())
+        self.assertLess(last - first, 102)
 
     def test_compare_refuses_more_than_it_can_colour(self):
         with self.assertRaisesRegex(ValueError, "three columns at most"):
@@ -262,7 +277,7 @@ class ChartTests(unittest.TestCase):
             self.assertAlmostEqual(bar.get_x(), start)
             self.assertAlmostEqual(bar.get_x() + bar.get_width(), end)
         self.assertEqual([float(line.get_xdata()[0]) for line in top.lines], [19.5, 129.5] * 3)
-        self.assertEqual(top.get_xlim(), (5.25 - 18.5, 153.25 + 18.5))
+        self.assertEqual([round(float(edge), 6) for edge in top.get_xlim()], [-3.7, 162.7])
         self.assertEqual(list(top.texts), [])
 
     def test_trial_says_so_when_single_rows_are_outside_the_scale_of_the_groups(self):
@@ -317,7 +332,129 @@ class ChartTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "each of the two arms"):
             plot.trial(table, treatment="arm", outcome="visit", sizes=(10,), model=(1.0,))
 
-    RIVER =[("Henthorn", "New Jumbles Rock"), ("Hodder Place", "New Jumbles Rock"), ("New Jumbles Rock", "Samlesbury")]
+    def answers(self) -> pd.DataFrame:
+        return pd.DataFrame({"lever": ["red", "red", "blue"], "measured": [10.0, 40.0, -20.0], "dokernel": [12.0, 30.0, -5.0]})
+
+    def test_match_draws_a_mark_per_row_and_the_line_of_an_exact_match(self):
+        axes = plot.match(self.answers(), label="change, %")
+        self.assertEqual([[float(x), float(y)] for x, y in axes.collections[0].get_offsets()], [[10.0, 12.0], [40.0, 30.0], [-20.0, -5.0]])
+        self.assertEqual(to_hex(axes.collections[0].get_edgecolor()[0]).upper(), plot.COMPUTED)
+        line = axes.lines[0]
+        self.assertEqual(list(line.get_xdata()), list(line.get_ydata()))
+        self.assertEqual(line.get_linestyle(), "--")
+        self.assertEqual(axes.get_xlim(), axes.get_ylim())
+        self.assertEqual([round(float(edge), 6) for edge in axes.get_xlim()], [-24.8, 44.8])
+        self.assertEqual((axes.get_xlabel(), axes.get_ylabel()), ("measured: change, %", "dokernel: change, %"))
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["exact match"])
+        self.assertIn("The model against the measurement", [text.get_text() for text in axes.figure.texts])
+
+    def test_match_gives_each_group_its_own_shape_of_mark(self):
+        axes = plot.match(self.answers(), group="lever", title="Levers")
+        self.assertEqual([[float(x) for x, _ in marks.get_offsets()] for marks in axes.collections], [[10.0, 40.0], [-20.0]])
+        self.assertEqual(len({marks.get_paths()[0].vertices.tobytes() for marks in axes.collections}), 2)
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["red", "blue", "exact match"])
+        self.assertIn("Levers", [text.get_text() for text in axes.figure.texts])
+
+    def test_match_takes_the_names_of_the_two_columns(self):
+        table = self.answers().rename(columns={"measured": "truth", "dokernel": "model"})
+        axes = plot.match(table, measured="truth", model="model")
+        self.assertEqual((axes.get_xlabel(), axes.get_ylabel()), ("truth", "model"))
+        self.assertEqual(len(axes.collections[0].get_offsets()), 3)
+
+    def test_match_takes_a_name_for_the_dashed_line(self):
+        axes = plot.match(self.answers(), line="the same answer both ways")
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["the same answer both ways"])
+
+    def scores(self) -> pd.DataFrame:
+        return pd.DataFrame({"score": [0.9, 0.5, 0.1, -0.2, -0.7], "reading": ["right", "right", "open", "open", "wrong"]})
+
+    def test_bars_draws_a_thin_bar_per_row_in_the_order_of_the_table(self):
+        axes = plot.bars(self.scores(), value="score", title="Scores", label="score", rows="five pairs")
+        self.assertEqual(sorted((round(bar.get_x() + bar.get_width() / 2, 6), bar.get_height()) for bar in axes.patches),
+                         [(0.0, 0.9), (1.0, 0.5), (2.0, 0.1), (3.0, -0.2), (4.0, -0.7)])
+        self.assertEqual({to_hex(bar.get_facecolor()).upper() for bar in axes.patches}, {plot.COMPUTED})
+        self.assertEqual((axes.get_xlabel(), axes.get_ylabel()), ("five pairs", "score"))
+        self.assertEqual(list(axes.get_xticks()), [])
+        self.assertEqual(axes.figure.legends, [])
+        self.assertIn("Scores", [text.get_text() for text in axes.figure.texts])
+
+    def test_bars_colours_a_bar_by_its_group(self):
+        axes = plot.bars(self.scores(), value="score", group="reading")
+        colours = {round(bar.get_x() + bar.get_width() / 2): to_hex(bar.get_facecolor()).upper() for bar in axes.patches}
+        self.assertEqual([colours[k] for k in range(5)], [plot.OK, plot.OK, plot.ZERO, plot.ZERO, plot.UP])
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["right", "open", "wrong"])
+
+    def test_bars_takes_the_order_of_the_groups_so_a_missing_group_keeps_its_colour(self):
+        table = self.scores().iloc[2:]
+        axes = plot.bars(table, value="score", group="reading", order=["right", "open", "wrong"])
+        self.assertEqual({to_hex(bar.get_facecolor()).upper() for bar in axes.patches}, {plot.ZERO, plot.UP})
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["open", "wrong"])
+
+    def test_bars_makes_a_bar_as_wide_as_its_weight(self):
+        table = self.scores().assign(weight=[2.0, 1.0, 1.0, 0.5, 0.5])
+        axes = plot.bars(table, value="score", group="reading", width="weight")
+        wide = {bar.get_height(): bar.get_width() for bar in axes.patches}
+        self.assertAlmostEqual(wide[0.9] / wide[0.5], 2.0)
+        self.assertAlmostEqual(wide[0.5] / wide[-0.7], 2.0)
+        ends = sorted((bar.get_x(), bar.get_x() + bar.get_width()) for bar in axes.patches)
+        self.assertTrue(all(right <= left for (_, right), (left, _) in zip(ends, ends[1:])))
+        share = sum(bar.get_width() for bar in axes.patches if to_hex(bar.get_facecolor()).upper() == plot.OK) / sum(bar.get_width() for bar in axes.patches)
+        self.assertAlmostEqual(share, 3.0 / 5.0)
+
+    def test_bars_draws_a_dashed_line_at_each_height_asked_for(self):
+        axes = plot.bars(self.scores(), value="score", lines=(0.25, -0.25))
+        self.assertEqual([(float(line.get_ydata()[0]), line.get_linestyle()) for line in axes.lines[:2]], [(0.25, "--"), (-0.25, "--")])
+        self.assertEqual(float(axes.lines[2].get_ydata()[0]), 0.0)
+
+    def test_bars_refuses_more_groups_than_it_has_colours(self):
+        with self.assertRaisesRegex(ValueError, "3 colours"):
+            plot.bars(pd.DataFrame({"score": [1.0, 2.0, 3.0, 4.0], "reading": list("abcd")}), value="score", group="reading")
+
+    def fifths(self) -> pd.DataFrame:
+        return pd.DataFrame({"plain": [5.0, 2.0, 9.0], "published": [4.0, 3.0, 8.0], "low": [3.0, 1.0, 5.0], "high": [6.0, 6.0, 11.0], "dokernel": [4.5, 2.5, 7.0]},
+                            index=["low", "middle", "high"])
+
+    def test_lines_draws_a_line_per_column_over_the_rows(self):
+        axes = plot.lines(self.fifths()[["plain", "published", "dokernel"]], neutral="plain", title="By income", label="dollars", rows="income, low to high")
+        drawn = axes.lines[:3]
+        self.assertEqual([[float(value) for value in line.get_ydata()] for line in drawn], [[5.0, 2.0, 9.0], [4.0, 3.0, 8.0], [4.5, 2.5, 7.0]])
+        self.assertEqual([to_hex(line.get_color()).upper() for line in drawn], [plot.DIM, plot.OBSERVED, plot.COMPUTED])
+        self.assertEqual([line.get_marker() for line in drawn], ["o"] * 3)
+        self.assertEqual([label.get_text() for label in axes.get_xticklabels()], ["low", "middle", "high"])
+        self.assertEqual((axes.get_xlabel(), axes.get_ylabel()), ("income, low to high", "dollars"))
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["plain", "published", "dokernel"])
+        self.assertIn("By income", [text.get_text() for text in axes.figure.texts])
+        self.assertEqual(len(axes.collections), 0)
+
+    def test_lines_draws_a_range_as_an_upright_bar_and_not_as_a_line(self):
+        axes = plot.lines(self.fifths(), ranges={"published": ("low", "high")}, neutral="plain")
+        self.assertEqual(len(axes.lines[:-1]), 3)
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["plain", "published", "dokernel"])
+        bars = [[(float(x), float(y)) for x, y in segment] for segment in axes.collections[0].get_segments()]
+        self.assertEqual([(bar[0][1], bar[1][1]) for bar in bars], [(3.0, 6.0), (1.0, 6.0), (5.0, 11.0)])
+        marks = [float(x) for x in axes.lines[1].get_xdata()]
+        self.assertEqual([bar[0][0] for bar in bars], marks)
+        self.assertEqual(marks, [0.0, 1.0, 2.0])
+
+    def test_lines_finds_the_model_by_its_name_and_takes_two_columns(self):
+        axes = plot.lines(pd.DataFrame({"dokernel": [1.0, 2.0], "measured": [1.5, 2.5]}, index=["a", "b"]))
+        self.assertEqual([to_hex(line.get_color()).upper() for line in axes.lines[:2]], [plot.COMPUTED, plot.OBSERVED])
+
+    def test_lines_shows_the_line_of_zero(self):
+        axes = plot.lines(pd.DataFrame({"measured": [5.0, 6.0], "dokernel": [4.0, 7.0]}, index=["a", "b"]))
+        self.assertLessEqual(axes.get_ylim()[0], 0.0)
+        self.assertEqual([float(value) for value in axes.lines[-1].get_ydata()], [0.0, 0.0])
+
+    def test_lines_refuses_more_than_it_can_colour(self):
+        with self.assertRaisesRegex(ValueError, "three lines at most"):
+            plot.lines(pd.DataFrame({"a": [1.0], "b": [2.0], "c": [3.0]}))
+
+    def test_match_refuses_more_groups_than_it_has_shapes(self):
+        table = pd.DataFrame({"lever": list("abcdef"), "measured": [1.0] * 6, "dokernel": [2.0] * 6})
+        with self.assertRaisesRegex(ValueError, "5 shapes of mark"):
+            plot.match(table, group="lever")
+
+    RIVER = [("Henthorn", "New Jumbles Rock"), ("Hodder Place", "New Jumbles Rock"), ("New Jumbles Rock", "Samlesbury")]
 
     def boxes(self, axes) -> list:
         return [patch for patch in axes.patches if isinstance(patch, FancyBboxPatch)]
@@ -405,6 +542,60 @@ class ChartTests(unittest.TestCase):
             plot.graph(self.RIVER, marked=[("rain", "Henthorn")])
         with self.assertRaisesRegex(ValueError, "itself"):
             plot.graph(self.RIVER, marked=[("Henthorn", "Henthorn")])
+
+    RING = [("a", "b"), ("a", "c"), ("b", "d")]
+
+    def test_circle_puts_the_columns_round_a_circle_clockwise_from_the_top(self):
+        axes = plot.circle(self.RING, title="A ring")
+        words = {word.get_text(): word.get_position() for word in axes.texts}
+        self.assertEqual(list(words), ["a", "b", "c", "d"])
+        across, up = sum(axes.get_xlim()) / 2, sum(axes.get_ylim()) / 2
+        self.assertAlmostEqual(words["a"][0], across)
+        self.assertGreater(words["a"][1], up)
+        self.assertGreater(words["b"][0], across)
+        self.assertAlmostEqual(words["b"][1], up)
+        self.assertAlmostEqual(words["c"][0], across)
+        self.assertLess(words["c"][1], up)
+        self.assertLess(words["d"][0], across)
+        dots = axes.collections[0].get_offsets()
+        self.assertEqual(len(dots), 4)
+        self.assertEqual(len({round(float(((x - across) ** 2 + (y - up) ** 2) ** 0.5), 6) for x, y in dots}), 1)
+        self.assertIn("A ring", [text.get_text() for text in axes.figure.texts])
+
+    def test_circle_draws_the_arrows_of_the_graph_thin_dashed_and_grey(self):
+        axes = plot.circle(self.RING)
+        self.assertEqual(len(self.arrows(axes)), 3)
+        self.assertEqual({to_hex(arrow.get_edgecolor()).upper() for arrow in self.arrows(axes)}, {plot.DIM})
+        self.assertEqual({arrow.get_linestyle() for arrow in self.arrows(axes)}, {plot.DASH})
+        self.assertEqual(axes.figure.legends, [])
+
+    def test_circle_reads_a_table_from_row_to_column_rows_first(self):
+        axes = plot.circle(pd.DataFrame([[1, 0], [1, 1]], index=["x", "y"], columns=["p", "q"]))
+        self.assertEqual([word.get_text() for word in axes.texts], ["x", "y", "p", "q"])
+        self.assertEqual(len(self.arrows(axes)), 3)
+
+    def test_circle_draws_marked_arrows_thick_and_in_the_colour_of_their_group(self):
+        axes = plot.circle(self.RING, marked={"right": [("a", "b")], "wrong": [("c", "a")]})
+        arrows = self.arrows(axes)
+        self.assertEqual([to_hex(arrow.get_edgecolor()).upper() for arrow in arrows], [plot.DIM, plot.DIM, plot.OK, plot.UP])
+        self.assertEqual([arrow.get_linestyle() for arrow in arrows], [plot.DASH, plot.DASH, "-", "-"])
+        self.assertGreater(arrows[2].get_linewidth(), arrows[0].get_linewidth())
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["an arrow of the graph", "right", "wrong"])
+
+    def test_circle_leaves_the_graph_out_of_the_legend_when_every_arrow_is_marked(self):
+        axes = plot.circle(self.RING, marked={"right": self.RING[:2], "wrong": self.RING[2:]})
+        self.assertEqual([to_hex(arrow.get_edgecolor()).upper() for arrow in self.arrows(axes)], [plot.OK, plot.OK, plot.UP])
+        self.assertEqual([text.get_text() for text in axes.figure.legends[0].get_texts()], ["right", "wrong"])
+
+    def test_circle_refuses_what_it_cannot_draw(self):
+        with self.assertRaisesRegex(ValueError, "2 colours"):
+            plot.circle(self.RING, marked={"one": [], "two": [], "three": []})
+        with self.assertRaisesRegex(ValueError, "not in it: rain"):
+            plot.circle(self.RING, marked={"right": [("rain", "a")]})
+        with self.assertRaisesRegex(ValueError, "itself"):
+            plot.circle(self.RING, marked={"right": [("a", "a")]})
+        with self.assertRaisesRegex(ValueError, "at least one arrow"):
+            plot.circle([])
 
     def test_a_taller_layer_makes_a_taller_graph(self):
         short = plot.graph([("a", "b")]).figure.get_size_inches()[1]

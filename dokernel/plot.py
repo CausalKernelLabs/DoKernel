@@ -465,6 +465,52 @@ def bars(table: pd.DataFrame, *, value: str, group: str | None = None, order=Non
     return axes
 
 
+def lines(table: pd.DataFrame, *, ranges=None, neutral: str = "correlation", rows: str | None = None,
+          title: str | None = None, label: str | None = None, logo: bool = True):
+    """Up to three columns as lines over the rows of a table, a mark for each row. Returns the axes.
+
+    It is for rows that have an order, such as groups from low to high. The colour says what a column is, as in
+    `compare`: the column called `model`, `predicted` or `dokernel` (if there is none, the last one) is drawn in the
+    colour of the model's answers, the column named by `neutral` in grey, and any other column in the colour of a
+    measurement.
+
+    `ranges` maps a column to the two columns that hold the low end and the high end of its range. A range is drawn as
+    an upright bar through the mark, and those two columns are not drawn as lines. `label` says what the numbers are
+    and `rows` what the rows are. `logo=False` leaves the DoKernel logo off the chart."""
+    ends = {name: tuple(pair) for name, pair in (ranges or {}).items()}
+    names = [name for name in table.columns if not any(name in pair for pair in ends.values())]
+    others = [name for name in names if name != neutral]
+    if not names or len(others) > 2 or len(names) > 3:
+        raise ValueError(f"lines() draws a measurement, the model's answer and, in grey, a column called {neutral!r}: three lines at most")
+    model = next((name for name in others if str(name).lower() in ("model", "predicted", "dokernel")), others[-1] if len(others) == 2 else None)
+    with _themed():
+        figure, axes = _figure(1, 3.2, legend=True)
+        for k, name in enumerate(names):
+            colour = DIM if name == neutral else COMPUTED if name == model else OBSERVED
+            places = [row + (k - (len(names) - 1) / 2) * 0.09 for row in range(len(table))]
+            if name in ends:
+                low, high = (table[column].astype(float) for column in ends[name])
+                axes.vlines(places, low, high, color=tint(colour, 0.5), linewidth=1.6, zorder=2)
+            axes.plot(places, table[name].astype(float), color=colour, linewidth=1.5 if name == neutral else 2.0, marker="o", markersize=7.5,
+                      markeredgecolor=PAPER, markeredgewidth=1.5, label=str(name), zorder=3)
+        axes.axhline(0, color=INK, linewidth=0.75)
+        axes.spines["bottom"].set_visible(False)
+        axes.set_xticks(range(len(table)), [str(name) for name in table.index])
+        axes.tick_params(axis="x", labelsize=10, colors=INK)
+        axes.tick_params(axis="y", labelsize=9, colors=INK_3, pad=6)
+        axes.yaxis.set_major_formatter(lambda value, _: (f"{value:,.0f}" if float(value).is_integer() else f"{value:,g}").replace("-", MINUS))
+        axes.set_xlim(-0.5, len(table) - 0.5)
+        axes.grid(axis="y")
+        axes.set_axisbelow(True)
+        axes.margins(y=0.08)
+        if rows:
+            axes.set_xlabel(rows)
+        if label:
+            axes.set_ylabel(label)
+        _card(figure, axes, title or "Measured and computed", legend=True, logo=logo, key=2.2)
+    return axes
+
+
 def _pairs(arrows) -> list[tuple]:
     if isinstance(arrows, pd.DataFrame):
         return [(cause, effect) for cause in arrows.index for effect in arrows.columns if arrows.loc[cause, effect]]
