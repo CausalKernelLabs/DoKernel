@@ -319,6 +319,14 @@ class ChartTests(unittest.TestCase):
         _, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10, 20))
         self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["trial: +110"])
 
+    def test_trial_writes_the_distances_on_paper_above_the_lines_of_the_means(self):
+        _, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10, 20), model=(20.0, 124.0))
+        notes = [note for note in bottom.texts if note.get_text()]
+        self.assertEqual([to_hex(note.get_bbox_patch().get_facecolor()).upper() for note in notes], [plot.PAPER] * 2)
+        self.assertEqual([note.get_bbox_patch().get_edgecolor()[3] for note in notes], [0.0] * 2)
+        self.assertTrue(all(note.get_zorder() > line.get_zorder() for note in notes for line in bottom.lines))
+        self.assertEqual([bool(note.get_text()) for note in bottom.texts], [True, False, True, False])
+
     def test_trial_puts_two_charts_on_one_card_with_room_between_them(self):
         top, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10, 20), model=(20.0, 124.0), title="A trial")
         figure = top.figure

@@ -306,10 +306,12 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
 
 
 def _gap(axes, start: float, end: float, height: float, name: str, colour: str, below: bool = False) -> None:
-    """An arrow between the levels of two arms, with the difference between them written beside it."""
-    axes.annotate("", (end, height), (start, height), arrowprops={"arrowstyle": "<->", "color": colour, "shrinkA": 7, "shrinkB": 7})
+    """An arrow between the levels of two arms, with the difference between them written beside it.
+
+    The words are on a ground of paper, so that the line of a mean does not go through them when the two arms are close."""
     axes.text((start + end) / 2, height + (-0.7 if below else 0.5), f"{name}: {signed(end - start)}", ha="center",
-              va="top" if below else "bottom", color=colour)
+              va="top" if below else "bottom", color=colour, bbox={"facecolor": PAPER, "edgecolor": "none", "pad": 2})
+    axes.annotate("", (end, height), (start, height), arrowprops={"arrowstyle": "<->", "color": colour, "shrinkA": 7, "shrinkB": 7})
 
 
 def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, sizes=(100, 1_000, 10_000), arms=("held back", "treated"),
