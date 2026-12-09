@@ -546,7 +546,13 @@ def layers(arrows) -> list[list]:
     return order
 
 
-def graph(arrows, *, title: str | None = None, outcome=None, marked=(), mark: str | None = None, logo: bool = True):
+def _blocked(boxes, start, end) -> bool:
+    (x, y), (far, high) = start, end
+    points = [(x + (far - x) * step / 60, y + (high - y) * step / 60) for step in range(61)]
+    return any(box.get_x() < across < box.get_x() + box.get_width() and box.get_y() < up < box.get_y() + box.get_height() for box in boxes for across, up in points)
+
+
+def graph(arrows, *, title: str | None = None, outcome=None, marked=(), mark: str | None = None, weights=None, logo: bool = True):
     """A causal graph: a box for each column and an arrow from each cause to its effect, causes at the left. Returns the axes.
 
     `arrows` is a list of (cause, effect) pairs, or a table in which a row is a cause of every column where it
@@ -554,11 +560,20 @@ def graph(arrows, *, title: str | None = None, outcome=None, marked=(), mark: st
     model works out. `outcome` names a column to fill in the colour of a measurement.
 
     `marked` is a list of arrows to draw in the colour of the model's answers, and `mark` says in the legend what they
-    stand for. A marked arrow that is in the graph is drawn solid. One that is not is drawn dashed and bent, so an arrow
-    the model reads the wrong way round can sit beside the true one. `logo=False` leaves the DoKernel logo off the chart."""
+    stand for. A marked arrow that is in the graph is drawn solid. One that is not is drawn dashed. It is bent where a
+    straight line would lie on the arrow the other way round, so an arrow the model reads the wrong way round can sit
+    beside the true one, and where a straight line would cross the box of another column.
+
+    `weights` writes a number on an arrow, such as the effect that the model gives for it: a mapping from a
+    (cause, effect) pair to the number. The pair is an arrow of the graph or a marked arrow.
+    `logo=False` leaves the DoKernel logo off the chart."""
     from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
     known, extra = _pairs(arrows), list(dict.fromkeys(_pairs(marked)))
+    numbers = dict(weights or {})
+    undrawn = [pair for pair in numbers if pair not in known and pair not in extra]
+    if undrawn:
+        raise ValueError("a weight goes on an arrow of the graph or a marked arrow, and these are neither: " + ", ".join(f"{cause} -> {effect}" for cause, effect in undrawn))
     columns = layers(known)
     names = [name for layer in columns for name in layer]
     unknown = [name for pair in extra for name in pair if name not in names]
@@ -592,14 +607,28 @@ def graph(arrows, *, title: str | None = None, outcome=None, marked=(), mark: st
         for cause, effect in list(dict.fromkeys(known)) + [pair for pair in extra if pair not in known]:
             found, lacking = (cause, effect) in extra, (cause, effect) not in known
             (x, y), (far, high) = words[cause].get_position(), words[effect].get_position()
-            outward = (1 if (y + high) / 2 >= tall / 2 else -1) * (1 if far < x else -1)  # bend towards the nearer edge of the card, away from the other arrows
-            bend = outward * min(BEND, 2 * RISE / ((far - x) ** 2 + (high - y) ** 2) ** 0.5) if lacking else 0
+            middle, length = (y + high) / 2, ((far - x) ** 2 + (high - y) ** 2) ** 0.5
+            up = middle >= tall / 2  # bend towards the nearer edge of the card, away from the other arrows
+            outward = (1 if up else -1) * (1 if far < x else -1)
+            if lacking and _blocked([box for name, box in boxes.items() if name not in (cause, effect)], (x, y), (far, high)):
+                bend = outward * 2 * (tall - middle if up else middle) / length  # round the box in its way: as far out as the edge of the card
+            elif lacking and ((effect, cause) in known or (effect, cause) in extra):
+                bend = outward * min(BEND, 2 * RISE / length)
+            else:
+                bend = 0
             axes.add_patch(FancyArrowPatch(
                 (x, y), (far, high), patchA=boxes[cause], patchB=boxes[effect], shrinkA=0, shrinkB=2,
                 arrowstyle="-|>,head_length=0.55,head_width=0.24", mutation_scale=10, connectionstyle=f"arc3,rad={bend}",
                 color=COMPUTED if found else INK, linewidth=1.8 if found else 1.0, linestyle=DASH if lacking else "-",
                 zorder=1.5 if found else 1, clip_on=False,
             ))
+            if (cause, effect) in numbers:
+                across = abs(far - x)
+                share = 0.5 + (width[cause] - width[effect]) / (4 * across) if across > max(width[cause], width[effect]) else 0.5  # the middle of the part between the two boxes
+                bow = 2 * share * (1 - share) * bend  # how far the bent line is from the straight one there
+                axes.text(x + share * (far - x) + bow * (high - y), y + share * (high - y) - bow * (far - x), signed(numbers[(cause, effect)]),
+                          ha="center", va="center", size=9, color=COMPUTED if found else INK, zorder=4,
+                          bbox={"facecolor": PAPER, "edgecolor": "none", "pad": 1.5})
     return axes
 
 

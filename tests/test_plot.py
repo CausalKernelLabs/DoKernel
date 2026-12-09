@@ -557,6 +557,43 @@ class ChartTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "itself"):
             plot.graph(self.RIVER, marked=[("Henthorn", "Henthorn")])
 
+    def test_a_marked_arrow_with_a_free_path_is_dashed_and_straight(self):
+        arrows = self.arrows(plot.graph(self.RIVER, marked=[("Henthorn", "Hodder Place")]))
+        self.assertEqual(arrows[3].get_linestyle(), plot.DASH)
+        self.assertEqual(arrows[3].get_connectionstyle().rad, 0)
+
+    def test_a_marked_arrow_goes_round_a_box_in_its_way(self):
+        axes = plot.graph([("a", "b"), ("b", "c")], marked=[("a", "c")], weights={("a", "c"): 0.4})
+        arrow, box = self.arrows(axes)[2], self.boxes(axes)[1]
+        self.assertEqual(arrow.get_linestyle(), plot.DASH)
+        self.assertNotEqual(arrow.get_connectionstyle().rad, 0)
+        across, up = next(word for word in axes.texts if word.get_text() == "+0.40").get_position()
+        self.assertGreater(across, box.get_x())
+        self.assertLess(across, box.get_x() + box.get_width())
+        self.assertGreater(up, box.get_y() + box.get_height())
+        self.assertLessEqual(round(up, 6), round(axes.get_ylim()[1], 6))
+
+    def test_graph_writes_a_weight_in_the_middle_of_its_arrow(self):
+        axes = plot.graph(self.RIVER, weights={("New Jumbles Rock", "Samlesbury"): -3.37})
+        words = {word.get_text(): word for word in axes.texts}
+        self.assertEqual(list(words), ["Henthorn", "Hodder Place", "New Jumbles Rock", "Samlesbury", "−3.37"])
+        boxes = self.boxes(axes)
+        across, up = words["−3.37"].get_position()
+        self.assertAlmostEqual(across, (boxes[2].get_x() + boxes[2].get_width() + boxes[3].get_x()) / 2)
+        self.assertAlmostEqual(up, words["Samlesbury"].get_position()[1])
+        self.assertEqual(to_hex(words["−3.37"].get_color()).upper(), plot.INK)
+
+    def test_a_weight_on_a_marked_arrow_is_in_the_colour_of_the_model(self):
+        pair = ("New Jumbles Rock", "Samlesbury")
+        axes = plot.graph(self.RIVER, marked=[pair], weights={pair: 0.5, ("Henthorn", "New Jumbles Rock"): 12})
+        colours = {word.get_text(): to_hex(word.get_color()).upper() for word in axes.texts}
+        self.assertEqual(colours["+0.50"], plot.COMPUTED)
+        self.assertEqual(colours["+12.0"], plot.INK)
+
+    def test_a_weight_must_be_on_an_arrow_that_is_drawn(self):
+        with self.assertRaisesRegex(ValueError, "neither: Henthorn -> Samlesbury"):
+            plot.graph(self.RIVER, weights={("Henthorn", "Samlesbury"): 1.0})
+
     RING = [("a", "b"), ("a", "c"), ("b", "d")]
 
     def test_circle_puts_the_columns_round_a_circle_clockwise_from_the_top(self):
