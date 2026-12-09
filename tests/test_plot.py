@@ -304,6 +304,30 @@ class ChartTests(unittest.TestCase):
         self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["trial: +10.0"])
         self.assertEqual([text.get_text() for text in bottom.figure.legends[0].get_texts()], ["held back", "treated", "mean of an arm"])
 
+    def test_trial_gives_each_value_of_a_grid_its_own_stack(self):
+        table = pd.DataFrame({"arm": [0.0] * 52 + [1.0] * 52, "visit": [float(k // 2) for k in range(52)] + [25.0 + k // 2 for k in range(52)]})
+        _, bottom = plot.trial(table, treatment="arm", outcome="visit", sizes=(2,))
+        marks = sorted((float(x), float(y)) for found in bottom.collections for x, y in found.get_offsets())
+        self.assertEqual(marks, sorted([(float(k), 0.0) for k in range(51)] + [(25.0, 1.0)]))
+
+    def test_trial_draws_a_tall_stack_with_smaller_marks_and_more_room_for_the_words(self):
+        table = pd.DataFrame({"arm": [0.0] * 400 + [1.0] * 600, "visit": [100.0 * (k % 10 == 0) for k in range(400)] + [100.0 * (k % 5 == 0) for k in range(600)]})
+        _, bottom = plot.trial(table, treatment="arm", outcome="visit", sizes=(10,), model=(11.0, 19.0))
+        held, treated, model = bottom.collections
+        room = 60 / plot.STACK
+        self.assertGreater(room, 1)
+        for marks in (held, treated):
+            self.assertAlmostEqual(float(marks.get_sizes()[0]), 30 / room)
+        self.assertEqual(max(float(y) for _, y in treated.get_offsets()), 59.0)
+        for _, y in model.get_offsets():
+            self.assertAlmostEqual(float(y), -2 * room)
+        notes = {note.get_text(): note.get_position()[1] for note in bottom.texts if note.get_text()}
+        self.assertAlmostEqual(notes["trial: +10.0"], 59 + 2 * room)
+        self.assertAlmostEqual(notes["dokernel: +8.00"], -2.7 * room)
+        low, high = bottom.get_ylim()
+        self.assertAlmostEqual(low, -4.6 * room)
+        self.assertAlmostEqual(high, 59 + 3.9 * room)
+
     def test_trial_takes_names_for_the_arms_a_title_and_a_label(self):
         top, bottom = plot.trial(self.arms(), treatment="arm", outcome="visit", sizes=(10,), arms=("control", "email"), title="An email trial", label="visits")
         self.assertEqual([text.get_text() for text in top.figure.legends[0].get_texts()][:2], ["control", "email"])
@@ -458,6 +482,32 @@ class ChartTests(unittest.TestCase):
         axes = plot.lines(pd.DataFrame({"measured": [5.0, 6.0], "dokernel": [4.0, 7.0]}, index=["a", "b"]))
         self.assertLessEqual(axes.get_ylim()[0], 0.0)
         self.assertEqual([float(value) for value in axes.lines[-1].get_ydata()], [0.0, 0.0])
+
+    def test_lines_draws_the_tables_of_a_mapping_side_by_side_on_one_scale(self):
+        table = pd.DataFrame({"measured": [1.0, 2.0], "dokernel": [1.5, 2.5]}, index=["a", "b"])
+        charts = plot.lines({"left": table, "right": table * 10}, rows="group", label="units", title="Two charts")
+        self.assertEqual([axes.get_title(loc="left") for axes in charts], ["left", "right"])
+        self.assertEqual(charts[0].get_ylim(), charts[1].get_ylim())
+        self.assertLess(charts[0].get_position().x1, charts[1].get_position().x0)
+        self.assertAlmostEqual(charts[0].get_position().y0, charts[1].get_position().y0)
+        self.assertEqual([axes.get_xlabel() for axes in charts], ["group", "group"])
+        self.assertEqual([axes.get_ylabel() for axes in charts], ["units", ""])
+        self.assertEqual([[text.get_text() for text in legend.get_texts()] for legend in charts[0].figure.legends], [["measured", "dokernel"]])
+        self.assertEqual([float(value) for value in charts[1].lines[0].get_ydata()], [10.0, 20.0])
+        self.assertIn("Two charts", [text.get_text() for text in charts[0].figure.texts])
+
+    def test_lines_refuses_tables_side_by_side_that_differ_in_their_columns(self):
+        table = pd.DataFrame({"measured": [1.0], "dokernel": [2.0]})
+        with self.assertRaisesRegex(ValueError, "the same columns"):
+            plot.lines({"a": table, "b": table.rename(columns={"measured": "seen"})})
+        with self.assertRaisesRegex(ValueError, "at least one table"):
+            plot.lines({})
+
+    def test_lines_writes_every_second_name_of_the_rows_where_they_do_not_fit(self):
+        table = pd.DataFrame({"measured": [float(k) for k in range(9)], "dokernel": [float(k) for k in range(9)]}, index=[k / 4 - 1 for k in range(9)])
+        for axes in plot.lines({"a": table, "b": table}):
+            self.assertEqual([name.get_text() for name in axes.get_xticklabels() if name.get_visible()], ["-1.0", "-0.5", "0.0", "0.5", "1.0"])
+        self.assertEqual(sum(name.get_visible() for name in plot.lines(table).get_xticklabels()), 9)
 
     def test_lines_refuses_more_than_it_can_colour(self):
         with self.assertRaisesRegex(ValueError, "three lines at most"):

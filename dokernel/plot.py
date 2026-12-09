@@ -33,6 +33,7 @@ DASH, BEND, RISE = (0, (4, 2.6)), 0.3, 0.3  # an arrow the graph does not have: 
 LOGO, MARK = "dokernel.svg", "mark.svg"  # the mark with the name, and the mark alone for a chart whose title leaves no room
 LOGO_HEIGHT, LOGO_GAP = 21 * PX, 14 * PX  # the logo in the head of a card, and the least room between it and the title
 SHAPES = ("o", "s", "^", "D", "v")  # the marks of the groups in a chart of the model against a measurement
+STACK = 12  # a chart of a trial: the marks that a stack holds at their full size
 RING, MARKS = 4.4, (OK, UP)  # a graph on a circle: its height in inches, and the colours of its two groups of marked arrows
 SHADES = (OK, ZERO, UP)  # the colours of the groups of thin bars: right, open, wrong
 MINUS = "−"
@@ -217,9 +218,22 @@ def _logo(figure, title) -> None:
         figure.add_artist(PathPatch(shape, facecolor=colour, edgecolor="none", transform=place, zorder=3))
 
 
-def _figure(rows: int, row: float, legend: bool):
+def _figure(rows: int, row: float, legend: bool, across: int = 1):
     pyplot = _matplotlib().pyplot
-    return pyplot.subplots(figsize=(7, row * rows + 2 * EDGE + HEAD + (KEY if legend else 0) + 0.62))
+    return pyplot.subplots(1, across, sharey=True, figsize=(7, row * rows + 2 * EDGE + HEAD + (KEY if legend else 0) + 0.62))
+
+
+def _thin(axes) -> None:
+    """Where the names of the rows do not fit beside each other, every second one is written, or every third and so on."""
+    names = axes.get_xticklabels()
+    if not names:
+        return
+    figure = axes.figure
+    wide = max(name.get_window_extent().width for name in names) / figure.dpi
+    room = axes.get_position().width * figure.get_size_inches()[0] / len(names)
+    every = max(1, math.ceil(1.15 * wide / room))
+    for k, name in enumerate(names):
+        name.set_visible(k % every == 0)
 
 
 def _card(figure, axes, title: str, legend: bool, logo: bool, key: float = 1.0, gap: float | None = None) -> None:
@@ -230,7 +244,7 @@ def _card(figure, axes, title: str, legend: bool, logo: bool, key: float = 1.0, 
 
     width, height = figure.get_size_inches()
     left, top = EDGE / width, 1 - EDGE / height
-    figure.tight_layout(pad=0, h_pad=gap, rect=(left, (EDGE + DROP) / height, 1 - left, 1 - (EDGE + HEAD + (KEY if legend else 0)) / height))
+    figure.tight_layout(pad=0, h_pad=gap, w_pad=gap, rect=(left, (EDGE + DROP) / height, 1 - left, 1 - (EDGE + HEAD + (KEY if legend else 0)) / height))
     head = figure.text(left, top, title, ha="left", va="top", family=fonts()["title"], size=12.5, weight=700, color=INK)
     if legend:
         figure.legend(*axes.get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(left, 1 - (EDGE + HEAD - 0.06) / height),
@@ -305,11 +319,12 @@ def compare(table: pd.DataFrame, *, title: str | None = None, label: str | None 
     return axes
 
 
-def _gap(axes, start: float, end: float, height: float, name: str, colour: str, below: bool = False) -> None:
+def _gap(axes, start: float, end: float, height: float, name: str, colour: str, below: bool = False, room: float = 1.0) -> None:
     """An arrow between the levels of two arms, with the difference between them written beside it.
 
-    The words are on a ground of paper, so that the line of a mean does not go through them when the two arms are close."""
-    axes.text((start + end) / 2, height + (-0.7 if below else 0.5), f"{name}: {signed(end - start)}", ha="center",
+    The words are on a ground of paper, so that the line of a mean does not go through them when the two arms are close.
+    `room` is the height of a line of words, in marks of a stack."""
+    axes.text((start + end) / 2, height + (-0.7 if below else 0.5) * room, f"{name}: {signed(end - start)}", ha="center",
               va="top" if below else "bottom", color=colour, bbox={"facecolor": PAPER, "edgecolor": "none", "pad": 2})
     axes.annotate("", (end, height), (start, height), arrowprops={"arrowstyle": "<->", "color": colour, "shrinkA": 7, "shrinkB": 7})
 
@@ -371,16 +386,20 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
         size, parts = rows[-1]
         every = pd.concat(parts).sort_values()
         step = (every.iloc[-1] - every.iloc[0]) / 40 or 1.0
+        apart = every.drop_duplicates().diff().dropna()
+        if len(apart) and apart.min() > step / 2:  # the means lie on a grid about as wide as a stack: each value of the grid has its own stack
+            step = float(apart.min())
         level = every.groupby((every / step).round()).cumcount()  # groups with nearly the same mean are stacked
+        room = max(1.0, (level.max() + 1) / STACK)  # a taller stack has smaller marks, and the room for the words grows with it
         for part, name, (mark, line, fill) in zip(parts, arms, styles):
-            bottom.scatter(part, level.reindex(part.index), marker=mark, s=30, facecolor=fill, edgecolor=line, linewidth=1, label=str(name))
+            bottom.scatter(part, level.reindex(part.index), marker=mark, s=30 / room, facecolor=fill, edgecolor=line, linewidth=1 / room ** 0.5, label=str(name))
             bottom.axvline(part.mean(), color=INK, linewidth=1, linestyle="--", label="mean of an arm" if part is parts[-1] else None)
-        above = level.max() + 1.5
-        _gap(bottom, parts[0].mean(), parts[1].mean(), above, source, INK)
+        above = level.max() + 1.5 * room
+        _gap(bottom, parts[0].mean(), parts[1].mean(), above, source, INK, room=room)
         if answers is not None:
-            bottom.scatter(answers, [-2, -2], marker="o", s=90, facecolor=COMPUTED, edgecolor=INK, zorder=4, label="dokernel")
-            _gap(bottom, *answers, -2, "dokernel", COMPUTED, below=True)
-        bottom.set(yticks=[], ylim=(-1 if answers is None else -4.6, above + 2.4), xlabel=label or outcome)
+            bottom.scatter(answers, [-2 * room] * 2, marker="o", s=90, facecolor=COMPUTED, edgecolor=INK, zorder=4, label="dokernel")
+            _gap(bottom, *answers, -2 * room, "dokernel", COMPUTED, below=True, room=room)
+        bottom.set(yticks=[], ylim=((-1 if answers is None else -4.6) * room, above + 2.4 * room), xlabel=label or outcome)
         bottom.grid(axis="x")
         bottom.set_axisbelow(True)
         bottom.set_title(f"{size:,} {unit}s per row, zoomed: each mark is one row", loc="left", size=9)
@@ -468,9 +487,13 @@ def bars(table: pd.DataFrame, *, value: str, group: str | None = None, order=Non
     return axes
 
 
-def lines(table: pd.DataFrame, *, ranges=None, neutral: str = "correlation", rows: str | None = None,
+def lines(table, *, ranges=None, neutral: str = "correlation", rows: str | None = None,
           title: str | None = None, label: str | None = None, logo: bool = True):
     """Up to three columns as lines over the rows of a table, a mark for each row. Returns the axes.
+
+    `table` is one table, or a mapping from a name to a table for charts side by side on one card: each table is a
+    chart with its name above it, all on one scale, and the list of their axes comes back. The tables have the same
+    columns. Where the names of the rows do not fit beside each other, every second one is written.
 
     It is for rows that have an order, such as groups from low to high. The colour says what a column is, as in
     `compare`: the column called `model`, `predicted` or `dokernel` (if there is none, the last one) is drawn in the
@@ -480,38 +503,51 @@ def lines(table: pd.DataFrame, *, ranges=None, neutral: str = "correlation", row
     `ranges` maps a column to the two columns that hold the low end and the high end of its range. A range is drawn as
     an upright bar through the mark, and those two columns are not drawn as lines. `label` says what the numbers are
     and `rows` what the rows are. `logo=False` leaves the DoKernel logo off the chart."""
+    several = isinstance(table, dict)
+    tables = dict(table) if several else {None: table}
+    if not tables:
+        raise ValueError("lines() draws at least one table")
+    first = next(iter(tables.values()))
+    if any(list(found.columns) != list(first.columns) for found in tables.values()):
+        raise ValueError("the tables that lines() draws side by side have the same columns")
     ends = {name: tuple(pair) for name, pair in (ranges or {}).items()}
-    names = [name for name in table.columns if not any(name in pair for pair in ends.values())]
+    names = [name for name in first.columns if not any(name in pair for pair in ends.values())]
     others = [name for name in names if name != neutral]
     if not names or len(others) > 2 or len(names) > 3:
         raise ValueError(f"lines() draws a measurement, the model's answer and, in grey, a column called {neutral!r}: three lines at most")
     model = next((name for name in others if str(name).lower() in ("model", "predicted", "dokernel")), others[-1] if len(others) == 2 else None)
     with _themed():
-        figure, axes = _figure(1, 3.2, legend=True)
-        for k, name in enumerate(names):
-            colour = DIM if name == neutral else COMPUTED if name == model else OBSERVED
-            places = [row + (k - (len(names) - 1) / 2) * 0.09 for row in range(len(table))]
-            if name in ends:
-                low, high = (table[column].astype(float) for column in ends[name])
-                axes.vlines(places, low, high, color=tint(colour, 0.5), linewidth=1.6, zorder=2)
-            axes.plot(places, table[name].astype(float), color=colour, linewidth=1.5 if name == neutral else 2.0, marker="o", markersize=7.5,
-                      markeredgecolor=PAPER, markeredgewidth=1.5, label=str(name), zorder=3)
-        axes.axhline(0, color=INK, linewidth=0.75)
-        axes.spines["bottom"].set_visible(False)
-        axes.set_xticks(range(len(table)), [str(name) for name in table.index])
-        axes.tick_params(axis="x", labelsize=10, colors=INK)
-        axes.tick_params(axis="y", labelsize=9, colors=INK_3, pad=6)
-        axes.yaxis.set_major_formatter(lambda value, _: (f"{value:,.0f}" if float(value).is_integer() else f"{value:,g}").replace("-", MINUS))
-        axes.set_xlim(-0.5, len(table) - 0.5)
-        axes.grid(axis="y")
-        axes.set_axisbelow(True)
-        axes.margins(y=0.08)
-        if rows:
-            axes.set_xlabel(rows)
+        figure, drawn = _figure(1, 3.2, legend=True, across=len(tables))
+        charts = list(drawn) if len(tables) > 1 else [drawn]
+        for axes, (heading, found) in zip(charts, tables.items()):
+            for k, name in enumerate(names):
+                colour = DIM if name == neutral else COMPUTED if name == model else OBSERVED
+                places = [row + (k - (len(names) - 1) / 2) * 0.09 for row in range(len(found))]
+                if name in ends:
+                    low, high = (found[column].astype(float) for column in ends[name])
+                    axes.vlines(places, low, high, color=tint(colour, 0.5), linewidth=1.6, zorder=2)
+                axes.plot(places, found[name].astype(float), color=colour, linewidth=1.5 if name == neutral else 2.0, marker="o", markersize=7.5,
+                          markeredgecolor=PAPER, markeredgewidth=1.5, label=str(name), zorder=3)
+            axes.axhline(0, color=INK, linewidth=0.75)
+            axes.spines["bottom"].set_visible(False)
+            axes.set_xticks(range(len(found)), [str(name) for name in found.index])
+            axes.tick_params(axis="x", labelsize=10, colors=INK)
+            axes.tick_params(axis="y", labelsize=9, colors=INK_3, pad=6)
+            axes.yaxis.set_major_formatter(lambda value, _: (f"{value:,.0f}" if float(value).is_integer() else f"{value:,g}").replace("-", MINUS))
+            axes.set_xlim(-0.5, len(found) - 0.5)
+            axes.grid(axis="y")
+            axes.set_axisbelow(True)
+            axes.margins(y=0.08)
+            if heading is not None:
+                axes.set_title(str(heading), loc="left", size=9)
+            if rows:
+                axes.set_xlabel(rows)
         if label:
-            axes.set_ylabel(label)
-        _card(figure, axes, title or "Measured and computed", legend=True, logo=logo, key=2.2)
-    return axes
+            charts[0].set_ylabel(label)
+        _card(figure, charts[0], title or "Measured and computed", legend=True, logo=logo, key=2.2, gap=1.6)
+        for axes in charts:
+            _thin(axes)
+    return charts if several else charts[0]
 
 
 def _pairs(arrows) -> list[tuple]:
