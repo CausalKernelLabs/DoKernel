@@ -337,7 +337,8 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
     middle 95% of the rows of an arm and a line marks their mean. A group is the mean outcome of that many rows of one
     arm, in the order of the table; rows that do not fill a group are left out. The bottom chart shows every group of
     the largest size as a mark, the mean of each arm as a dashed line, and the distance between the two means, which is
-    what the trial found.
+    what the trial found. With `sizes=()` there are no groups: the top chart shows the rows as they are, and a mark of
+    the bottom chart is the mean of an arm.
 
     `model` is the model's answer for the two arms, the arm with the lower treatment value first: for each arm, the
     `baseline + effect` of `DoKernel.set()`. `arms` names the two arms in the same order and `unit` says what a row is.
@@ -358,7 +359,7 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
         rows.append((size, parts))
     styles = [("s", DIM, GRID), ("o", OBSERVED, OBSERVED_FILL)]  # the mark, the line and the fill of each arm
     bands = [[part.quantile([0.025, 0.975]).tolist() for part in parts] for _, parts in rows]
-    edges = [edge for row in bands[1:] for band in row for edge in band]
+    edges = [edge for row in (bands[1:] or bands) for band in row for edge in band]  # with no groups, the scale is that of the rows
     room = 0.125 * (max(edges) - min(edges)) or 1.0
     low, high = min(edges) - room, max(edges) + room  # the scale of the top chart is that of the groups
     beyond = 0.02 * (high - low)  # and it ends close to where the outcome ends: a rate has no room below zero
@@ -384,6 +385,8 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
         top.set_title("Bar: the middle 95% of the rows of an arm. Line: their mean.", loc="left", size=9)
 
         size, parts = rows[-1]
+        if size == 1:  # no groups: single rows lie too far from the means for a zoomed chart, so the mark of an arm is its mean
+            parts = [pd.Series([part.mean()], index=[arm]) for arm, part in enumerate(parts)]
         every = pd.concat(parts).sort_values()
         step = (every.iloc[-1] - every.iloc[0]) / 40 or 1.0
         apart = every.drop_duplicates().diff().dropna()
@@ -402,7 +405,7 @@ def trial(table: pd.DataFrame, *, treatment: str, outcome: str, model=None, size
         bottom.set(yticks=[], ylim=((-1 if answers is None else -4.6) * room, above + 2.4 * room), xlabel=label or outcome)
         bottom.grid(axis="x")
         bottom.set_axisbelow(True)
-        bottom.set_title(f"{size:,} {unit}s per row, zoomed: each mark is one row", loc="left", size=9)
+        bottom.set_title("Zoomed: each mark is the mean of an arm" if size == 1 else f"{size:,} {unit}s per row, zoomed: each mark is one row", loc="left", size=9)
         _card(figure, bottom, title or f"What {treatment} does to {outcome}", legend=True, logo=logo, key=1.6, gap=1.6)
     return top, bottom
 

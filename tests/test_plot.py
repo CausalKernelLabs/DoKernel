@@ -304,6 +304,19 @@ class ChartTests(unittest.TestCase):
         self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["trial: +10.0"])
         self.assertEqual([text.get_text() for text in bottom.figure.legends[0].get_texts()], ["held back", "treated", "mean of an arm"])
 
+    def test_trial_with_no_sizes_draws_the_rows_as_they_are_and_a_mark_for_the_mean_of_each_arm(self):
+        top, bottom = plot.trial(self.rare(), treatment="arm", outcome="visit", sizes=(), model=(12.0, 25.0), unit="user")
+        self.assertEqual([label.get_text() for label in top.get_yticklabels()], ["1 user per row\n100 rows"])
+        self.assertEqual([(bar.get_x(), bar.get_width()) for bar in top.patches], [(0.0, 100.0)] * 2)
+        self.assertEqual([float(line.get_xdata()[0]) for line in top.lines], [10.0, 20.0])
+        self.assertEqual(list(top.texts), [])
+        held, treated, model = ([(float(x), float(y)) for x, y in marks.get_offsets()] for marks in bottom.collections)
+        self.assertEqual((held, treated, model), ([(10.0, 0.0)], [(20.0, 0.0)], [(12.0, -2.0), (25.0, -2.0)]))
+        self.assertEqual([(float(line.get_xdata()[0]), line.get_linestyle()) for line in bottom.lines], [(10.0, "--"), (20.0, "--")])
+        self.assertEqual([note.get_text() for note in bottom.texts if note.get_text()], ["trial: +10.0", "dokernel: +13.0"])
+        self.assertEqual([text.get_text() for text in bottom.figure.legends[0].get_texts()], ["held back", "treated", "mean of an arm", "dokernel"])
+        self.assertEqual(bottom.get_title(loc="left"), "Zoomed: each mark is the mean of an arm")
+
     def test_trial_gives_each_value_of_a_grid_its_own_stack(self):
         table = pd.DataFrame({"arm": [0.0] * 52 + [1.0] * 52, "visit": [float(k // 2) for k in range(52)] + [25.0 + k // 2 for k in range(52)]})
         _, bottom = plot.trial(table, treatment="arm", outcome="visit", sizes=(2,))
