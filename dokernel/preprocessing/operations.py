@@ -120,15 +120,27 @@ class GroupMean(TableTransformOperation):
     def apply(self, frame: pd.DataFrame, seed: int = 0) -> Applied:
         self._require_columns(frame, [self.by])
         self._require_numbers(frame, list(frame.columns))
-        mixed = frame.sample(frac=1.0, random_state=seed)
-        number = mixed.groupby(self.by).cumcount() // self.size
-        sets = mixed.groupby([mixed[self.by].to_numpy(), number.to_numpy()])
-        means = sets.mean()[(sets.size() == self.size).to_numpy()].copy()
+
+        batch_ids = frame.groupby(self.by).cumcount() // self.size
+        group_values = frame[self.by].to_numpy()
+        batches = frame.groupby([group_values, batch_ids.to_numpy()])
+
+        full_batches = batches.size().eq(self.size)
+        means = batches.mean().loc[full_batches].copy()
+
         if means.empty:
-            raise ValueError(f"no value of {self.by!r} has {self.size} rows; GroupMean needs a column with few values")
+            raise ValueError(
+                f"no value of {self.by!r} has {self.size} rows; "
+                "GroupMean needs a column with few values"
+            )
+
         means[self.by] = means.index.get_level_values(0)
-        left = len(frame) - len(means) * self.size
-        note = f"replaced {len(frame)} rows with {len(means)} means of {self.size} rows that have the same {self.by!r}; {left} rows filled no set"
+
+        unused_rows = len(frame) - len(means) * self.size
+        note = (
+            f"replaced {len(frame)} rows with {len(means)} means of {self.size} rows "
+            f"that have the same {self.by!r}; {unused_rows} rows filled no set"
+        )
         return Applied(means.reset_index(drop=True), note)
 
 
