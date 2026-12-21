@@ -11,11 +11,16 @@ import torch
 from . import hub
 from .predict import answers, device_for, means
 from .preprocessing import Table, table
+from .preprocessing.operations import GroupMean, MissingValueRemoval, NearConstantRemoval, NonNumericRemoval, SkewedDistributionUnitRank
 
 MIN_ROWS = 10  # fewer rows than this leave too little evidence to ask anything of
 PUSHES = (-2.0, -1.0, -0.5, 0.5, 1.0, 2.0)  # attribute(): the pushes tried on every column, in its standard deviations
 GROUPS = 8  # set(): the asked rows are pushed in this many groups along the values of the column
 CLOSE = 1.5  # two_way(): the two answers are close when the larger is less than this many times the smaller
+PREPROCESSING = (NonNumericRemoval(), MissingValueRemoval())
+COLUMN_STEP = (NearConstantRemoval, SkewedDistributionUnitRank)
+SET_SIZE = 50
+MIN_SETS = 512
 SMALL = 0.1  # two_way(): a larger answer below this, in standard deviations, is no move either way, so the two are not compared
 
 
@@ -139,14 +144,30 @@ class DoKernel:
     def bound(self) -> float:
         return float(self.model.bound)
 
-
-    def _columns(self, data: pd.DataFrame, outcome: str, columns: list[str] | None) -> list[str]:
+    def _preprocess(self, data: pd.DataFrame, outcome: str, columns: list[str] | None, seed: int,
+                    causes: list[str] | None = None, group_by: str | None = None) -> pd.DataFrame:
         chosen = list(data.columns) if columns is None else list(columns)
         if outcome not in chosen:
             raise ValueError(f"outcome {outcome!r} is not one of the columns")
+        data = data[chosen]
+        for operation in PREPROCESSING:
+            data = operation.apply(data, seed).frame
+        if outcome not in data.columns:
+            raise ValueError(f"outcome {outcome!r} is not numeric; encode it as numbers first")
+        if group_by is not None and self._fills_sets(data, outcome, group_by):
+            data = GroupMean(by=group_by, size=SET_SIZE).apply(data, seed).frame
+        for operation in COLUMN_STEP if causes is not None else ():
+            known = [c for c in data.columns if c != outcome and c not in causes]
+            data = operation(columns=known).apply(data, seed).frame
         if len(data) < MIN_ROWS:
             raise ValueError(f"the table has {len(data)} rows; at least {MIN_ROWS} are needed")
-        return chosen
+        return data
+
+    @staticmethod
+    def _fills_sets(data: pd.DataFrame, outcome: str, group_by: str) -> bool:
+        if group_by not in data.columns or group_by == outcome or data[outcome].nunique() != 2:
+            return False
+        return int((data[group_by].value_counts() // SET_SIZE).sum()) >= MIN_SETS
 
     def _table(self, pool: pd.DataFrame, columns: list[str], outcome: str) -> Table:
         features = len(columns) - 1
@@ -215,7 +236,8 @@ class DoKernel:
         hide: float = 0.2,
         batch_size: int = 4,
     ) -> Effect:
-        chosen = self._columns(data, outcome, columns)
+        data = self._preprocess(data, outcome, columns, seed, causes=[column], group_by=column)
+        chosen = list(data.columns)
         if column not in chosen or column == outcome:
             raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
         probe = self._probe(data, chosen, outcome, [(column, change)], in_sd=False, clip=False,
@@ -264,7 +286,8 @@ class DoKernel:
         A push larger than the model's bound is an error unless `clip`, which
         cuts it back to the bound and says so in `clipped`.
         """
-        chosen = self._columns(data, outcome, columns)
+        data = self._preprocess(data, outcome, columns, seed, causes=list(changes))
+        chosen = list(data.columns)
         pushed = list(changes)
         bad = [name for name in pushed if name not in chosen or name == outcome]
         if bad:
@@ -319,7 +342,7 @@ class DoKernel:
         the outcome is then not a safe answer. Two answers that are both
         below `small` are no move either way and are not called close.
         """
-        chosen = self._columns(data, outcome, columns)
+        chosen = list(self._preprocess(data, outcome, columns, seed).columns)
         if column not in chosen or column == outcome:
             raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
         row = self.two_ways(data, outcome=outcome, asked=[column], push_sd=push_sd, close=close, small=small, columns=columns,
@@ -353,7 +376,8 @@ class DoKernel:
         The pushes of the columns are asked together, of one table with the outcome hidden. The push of the outcome
         needs each column hidden in its turn, so it is one more table for each column.
         """
-        chosen = self._columns(data, outcome, columns)
+        data = self._preprocess(data, outcome, columns, seed, causes=None if asked is None else list(asked))
+        chosen = list(data.columns)
         names = [name for name in chosen if name != outcome] if asked is None else list(asked)
         bad = [name for name in names if name not in chosen or name == outcome]
         if bad:
@@ -398,7 +422,8 @@ class DoKernel:
         batch_size: int = 4,
     ) -> pd.DataFrame:
 
-        chosen = self._columns(data, outcome, columns)
+        data = self._preprocess(data, outcome, columns, seed)
+        chosen = list(data.columns)
         features = [c for c in chosen if c != outcome]
         if not features:
             raise ValueError("the table needs at least one column besides the outcome")
@@ -480,7 +505,8 @@ class DoKernel:
         batch_size: int = 4,
         curves: bool = False,
     ) -> Setting:
-        chosen = self._columns(data, outcome, columns)
+        data = self._preprocess(data, outcome, columns, seed, causes=[column], group_by=column)
+        chosen = list(data.columns)
         if column not in chosen or column == outcome:
             raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
         repeats = max(1, repeats)
@@ -533,12 +559,16 @@ class DoKernel:
         max_rows: int = 512,
         batch_size: int = 4,
     ) -> pd.DataFrame:
-        chosen = self._columns(data, outcome, columns)
+        data = self._preprocess(data, outcome, columns, seed, causes=[column])
+        chosen = list(data.columns)
         if column not in chosen or column == outcome:
             raise ValueError(f"column {column!r} must be one of the columns and not the outcome")
         wanted = list(dict.fromkeys(rows))
         if not wanted:
             return pd.DataFrame({"before": [], "after": []})
+        removed = [row for row in wanted if row not in data.index]
+        if removed:
+            raise ValueError(f"rows {removed} are not in the table after preprocessing")
         others = data[chosen].drop(index=wanted)
         if len(others) < 2:
             raise ValueError("the table needs at least two rows besides the ones asked")
