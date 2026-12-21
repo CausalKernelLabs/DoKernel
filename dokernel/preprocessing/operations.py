@@ -121,9 +121,10 @@ class GroupMean(TableTransformOperation):
         self._require_columns(frame, [self.by])
         self._require_numbers(frame, list(frame.columns))
 
-        batch_ids = frame.groupby(self.by).cumcount() // self.size
-        group_values = frame[self.by].to_numpy()
-        batches = frame.groupby([group_values, batch_ids.to_numpy()])
+        shuffled = frame.sample(frac=1.0, random_state=seed)
+        batch_ids = shuffled.groupby(self.by).cumcount() // self.size
+        group_values = shuffled[self.by].to_numpy()
+        batches = shuffled.groupby([group_values, batch_ids.to_numpy()])
 
         full_batches = batches.size().eq(self.size)
         means = batches.mean().loc[full_batches].copy()
@@ -233,6 +234,28 @@ class UnitRank(TableTransformOperation):
         out = frame.copy()
         out[columns] = frame[columns].rank(pct=True)
         return Applied(out, f"replaced {len(columns)} columns with their rank share: {columns}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SkewedDistributionUnitRank(TableTransformOperation):
+    type = TransformType.COLUMN
+
+    distinct_values: int = 10
+    standard_deviations: float = 6.0
+    zero_share: float = 0.3
+
+    def apply(self, frame: pd.DataFrame, seed: int = 0) -> Applied:
+        columns = self._select_columns(frame)
+        self._require_numbers(frame, columns)
+        skewed = [c for c in columns if self._skewed(frame[c].astype(float))]
+        return UnitRank(columns=skewed).apply(frame, seed)
+
+    def _skewed(self, column: pd.Series) -> bool:
+        if column.nunique() <= self.distinct_values:
+            return False
+        far = (column - column.mean()).abs().max() > self.standard_deviations * column.std()
+        many_zeros = (column == 0).mean() > self.zero_share
+        return bool(far or many_zeros)
 
 
 @dataclass(frozen=True, kw_only=True)

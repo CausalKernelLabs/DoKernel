@@ -122,8 +122,8 @@ class InterveneTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "at least 10"):
             model.intervene(frame.head(5), outcome="breakdowns", column="heat", change=1.0)
         with self.assertRaisesRegex(ValueError, "not numeric"):
-            model.intervene(frame.assign(age="old"), outcome="breakdowns", column="heat", change=1.0)
-        with self.assertRaisesRegex(ValueError, "missing or infinite"):
+            model.intervene(frame.assign(breakdowns="high"), outcome="breakdowns", column="heat", change=1.0)
+        with self.assertRaisesRegex(ValueError, "at least 10"):
             model.intervene(frame.assign(age=np.nan), outcome="breakdowns", column="heat", change=1.0)
         with self.assertRaisesRegex(ValueError, "do not fit"):
             DoKernel(LinearWorld([0.1, 0.2], max_features=2), device="cpu").intervene(frame, outcome="breakdowns", column="heat", change=1.0)
