@@ -156,9 +156,10 @@ class DoKernel:
             raise ValueError(f"outcome {outcome!r} is not numeric; encode it as numbers first")
         if group_by is not None and self._fills_sets(data, outcome, group_by):
             data = GroupMean(by=group_by, size=SET_SIZE).apply(data, seed).frame
-        for operation in COLUMN_STEP if causes is not None else ():
-            known = [c for c in data.columns if c != outcome and c not in causes]
-            data = operation(columns=known).apply(data, seed).frame
+        elif causes is not None:
+            for operation in COLUMN_STEP:
+                known = [c for c in data.columns if c != outcome and c not in causes]
+                data = operation(columns=known).apply(data, seed).frame
         if len(data) < MIN_ROWS:
             raise ValueError(f"the table has {len(data)} rows; at least {MIN_ROWS} are needed")
         return data
