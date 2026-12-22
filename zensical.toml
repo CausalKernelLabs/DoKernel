@@ -1,0 +1,53 @@
+# The docs site, made with Zensical (https://zensical.org).
+#
+#   pip install zensical==0.1.7
+#   zensical serve     a local copy of the site that follows your edits
+#   zensical build     writes the site to site/, which git ignores
+#
+# The pages are the Markdown files in docs/. To add a page, write the file and
+# give it a line in `nav`. .github/workflows/docs.yml builds and publishes the site.
+
+[project]
+site_name = "DoKernel"
+site_description = "A foundation model for cause and effect in tables."
+site_url = "https://causalkernellabs.github.io/DoKernel/"
+copyright = "Causal Kernel Labs"
+repo_url = "https://github.com/CausalKernelLabs/DoKernel"
+repo_name = "CausalKernelLabs/DoKernel"
+extra_css = ["stylesheets/brand.css"]
+
+nav = [
+  { "Overview" = "index.md" },
+  { "Quickstart" = "quickstart.md" },
+  { "Guides" = [
+    { "How an intervention runs" = "intervention.md" },
+    { "Reading attribute()" = "attribute.md" },
+    { "What your table needs" = "table.md" },
+    { "The sheet and the dok command" = "app.md" },
+    { "Ask in plain language" = "ask.md" },
+  ] },
+  { "Model card" = "model_card.md" },
+]
+
+[project.theme]
+language = "en"
+logo = "images/mark.svg"
+favicon = "images/favicon.svg"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.sections",
+]
+
+[project.theme.font]
+text = "IBM Plex Sans"
+code = "IBM Plex Mono"
+
+# One light page for each reader: the pictures are drawn for a light background.
+[[project.theme.palette]]
+scheme = "default"
+
+[project.markdown_extensions]
+toc.permalink = true
+pymdownx.highlight = {}
+pymdownx.superfences = {}

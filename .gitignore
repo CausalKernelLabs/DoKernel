@@ -12,6 +12,7 @@
 !/benchmarks/
 !/examples/
 !/docs/
+!/zensical.toml
 !/pyproject.toml
 !/README.md
 !/LICENSE

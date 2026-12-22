@@ -6,11 +6,20 @@
 <h1>DoKernel</h1>
 <p>A foundation model for cause and effect in tables.</p>
 <p>By <a href="https://github.com/CausalKernelLabs">Causal Kernel Labs</a></p>
+<p>
+<a href="https://github.com/CausalKernelLabs/DoKernel/actions/workflows/tests.yml"><img src="https://github.com/CausalKernelLabs/DoKernel/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/code-Apache%202.0-2f6bff" alt="Code licence: Apache 2.0"></a>
+<a href="https://huggingface.co/Causal-Kernel-Labs"><img src="https://img.shields.io/badge/weights-Hugging%20Face-2f6bff" alt="Weights on Hugging Face"></a>
+</p>
 </div>
+
+<p align="center">
+<a href="#the-sheet-and-the-dok-command"><img src="docs/images/sheet_intervention.png" width="820" alt="The sheet with the column temperature set to 75.14. A column named expected shows the predicted outcome of each row. The Effect window shows the expected mean of breakdowns, 47.53, its change, +2.56, two curves and a slider."></a>
+</p>
 
 DoKernel reads a table of data and answers questions about an outcome column that you choose. It needs no training on your data, and runs inference in a single forward pass.
 
-This repository holds the inference code. The trained weights are published separately on Hugging Face.
+This repository holds the inference code. The trained weights are published separately on [Hugging Face](https://huggingface.co/Causal-Kernel-Labs).
 
 ## What it answers
 

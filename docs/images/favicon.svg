@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="64" height="64" role="img" aria-label="DoKernel">
+  <title>DoKernel</title>
+  <rect width="100" height="100" rx="18" fill="#0b0b0b"/>
+  <g transform="translate(10 10) scale(1.25)">
+    <g fill="#f4f3ef">
+      <rect x="6.5" y="10.5" width="14" height="14" rx="4"/>
+      <rect x="6.5" y="29" width="14" height="14" rx="4"/>
+      <rect x="6.5" y="47.5" width="14" height="14" rx="4"/>
+      <rect x="43.5" y="10.5" width="14" height="14" rx="4"/>
+      <rect x="43.5" y="29" width="14" height="14" rx="4"/>
+      <rect x="43.5" y="47.5" width="14" height="14" rx="4"/>
+    </g>
+    <rect x="25" y="2.5" width="14" height="14" rx="4" fill="#2f6bff"/>
+    <rect x="25" y="21" width="14" height="14" rx="4" fill="#4da3ff"/>
+    <rect x="25" y="39.5" width="14" height="14" rx="4" fill="#8fd0ff"/>
+  </g>
+</svg>
