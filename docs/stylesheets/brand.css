@@ -1,0 +1,11 @@
+/* Links in the blue of the DoKernel mark. */
+:root {
+  --md-accent-fg-color: #2f6bff;
+  --md-typeset-a-color: #2f6bff;
+}
+
+/* Pictures sit in the middle of the text column, as in the README. */
+.md-typeset p > img {
+  display: block;
+  margin: 0 auto;
+}

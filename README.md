@@ -6,11 +6,20 @@
 <h1>DoKernel</h1>
 <p>A foundation model for cause and effect in tables.</p>
 <p>By <a href="https://github.com/CausalKernelLabs">Causal Kernel Labs</a></p>
+<p>
+<a href="https://github.com/CausalKernelLabs/DoKernel/actions/workflows/tests.yml"><img src="https://github.com/CausalKernelLabs/DoKernel/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/code-Apache%202.0-2f6bff" alt="Code licence: Apache 2.0"></a>
+<a href="https://huggingface.co/Causal-Kernel-Labs"><img src="https://img.shields.io/badge/weights-Hugging%20Face-2f6bff" alt="Weights on Hugging Face"></a>
+</p>
 </div>
+
+<p align="center">
+<img src="docs/images/architecture.svg" width="730" alt="A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.">
+</p>
 
 DoKernel reads a table of data and answers questions about an outcome column that you choose. It needs no training on your data, and runs inference in a single forward pass.
 
-This repository holds the inference code. The trained weights are published separately on Hugging Face.
+This repository holds the inference code. The trained weights are published separately on [Hugging Face](https://huggingface.co/Causal-Kernel-Labs).
 
 ## What it answers
 
@@ -35,10 +44,6 @@ The two questions are the same in each industry:
 
 
 ## Architecture
-
-<p align="center">
-<img src="docs/images/architecture.svg" width="730" alt="A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.">
-</p>
 
 DoKernel is a transformer that was trained on synthetic tables only. When you use it, the weights are frozen: the model reads a real table that it did not see in training.
 
