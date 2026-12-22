@@ -4,7 +4,7 @@ A foundation model for cause and effect in tables.
 
 DoKernel reads a table of data and answers questions about an outcome column that you choose. It needs no training on your data, and runs inference in a single forward pass.
 
-![The sheet with the column temperature set to 75.14. A column named expected shows the predicted outcome of each row. The Effect window shows the expected mean of breakdowns, 47.53, its change, +2.56, two curves and a slider.](images/sheet_intervention.png)
+![A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.](images/architecture.svg)
 
 ## What it answers
 
@@ -26,8 +26,6 @@ The two questions are the same in each industry:
 | Retail        | "What happens to weekly sales if we lower the price by 2?"                           | "What caused a 10% drop in weekly sales?"         |
 
 ## Architecture
-
-![A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.](images/architecture.svg)
 
 DoKernel is a transformer that was trained on synthetic tables only. When you use it, the weights are frozen: the model reads a real table that it did not see in training.
 

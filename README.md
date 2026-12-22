@@ -14,7 +14,7 @@
 </div>
 
 <p align="center">
-<a href="#the-sheet-and-the-dok-command"><img src="docs/images/sheet_intervention.png" width="820" alt="The sheet with the column temperature set to 75.14. A column named expected shows the predicted outcome of each row. The Effect window shows the expected mean of breakdowns, 47.53, its change, +2.56, two curves and a slider."></a>
+<img src="docs/images/architecture.svg" width="730" alt="A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.">
 </p>
 
 DoKernel reads a table of data and answers questions about an outcome column that you choose. It needs no training on your data, and runs inference in a single forward pass.
@@ -44,10 +44,6 @@ The two questions are the same in each industry:
 
 
 ## Architecture
-
-<p align="center">
-<img src="docs/images/architecture.svg" width="730" alt="A transformer trains on synthetic data. With the weights frozen, it answers on real datasets that it did not see in training.">
-</p>
 
 DoKernel is a transformer that was trained on synthetic tables only. When you use it, the weights are frozen: the model reads a real table that it did not see in training.
 
